@@ -13,6 +13,7 @@
 **Approved specification:** `docs/superpowers/specs/2026-11-28-shared-countdown-duration-design.md` (approved by user on 2026-11-28).
 **GitHub issues:** [#11](https://github.com/hornley/near-but-far/issues/11), [#12](https://github.com/hornley/near-but-far/issues/12).
 **Planning branch:** `t3/issue-11-12-shared-countdown`.
+**Implementation status:** Complete and merged in [PR #19](https://github.com/hornley/near-but-far/pull/19). The PR reports 40 passing Xcode tests, a successful Mac build, and a successful signed iPhone build. The iPhone app was installed, but launch and the paired-device countdown walkthrough were pending because the phone was locked. The manual Mac setting walkthrough, full spec-compliance review, paired-device walkthrough, and independent final review are not recorded.
 
 ## File map and ownership
 
@@ -29,7 +30,7 @@
 
 1. **Task 1: Shared duration and wire contract.** Ready immediately. It owns the shared source files and test file until complete.
 2. **Tasks 2 and 3: Mac integration and iPhone integration.** Both depend on Task 1 and own disjoint app source files. They may run together once Task 1 is complete and Task 2's settings dependency is cleared. Task 3 edits `NearButFarTests.swift` only after Task 1 has finished; Task 2 must not edit that file.
-   - **Task 2 gate:** Issue #10 is open and its Mac Settings work is in progress. Do not edit `MacMenuBarPanel.swift` or `MacCoordinator.swift` until that work is integrated into this branch or both changes are deliberately coordinated in the same branch. If the gate is still pending, queue Task 2 while Task 3 proceeds.
+   - **Task 2 dependency at planning time:** Issue #10's Mac Settings work had to be integrated before editing `MacMenuBarPanel.swift` or `MacCoordinator.swift`. That dependency was resolved before PR #19 merged.
 3. **Task 4: Integrated validation, documentation, and final review.** Depends on Tasks 2 and 3 and on the issue #10 Settings integration. Run one final review of the complete diff after integration.
 
 The work stays in one coordinated feature branch. At implementation time, `workflow-implementation` dispatches coding tasks to GPT 6 Luna with Medium reasoning. The final independent review uses GPT 6.1 Sol with Low reasoning. The coordinator owns integration and any shared issue or PR updates.
@@ -48,7 +49,7 @@ The work stays in one coordinated feature branch. At implementation time, `workf
 - Modify: `Sources/Shared/PeerSession.swift`
 - Test: `Tests/NearButFarTests.swift`
 
-- [ ] **Step 1: Add failing duration and active-countdown tests**
+- [x] **Step 1: Add duration and active-countdown tests**
 
 Add tests proving that 15, 60, and 180 seconds are accepted; 14, 16, 181, and any non-5-second value are rejected; and changing the configured value does not change a countdown already in progress.
 
@@ -85,12 +86,12 @@ func testTrackerKeepsTheDurationCapturedWhenLossStarts() throws {
 }
 ```
 
-- [ ] **Step 2: Run the current test scheme and confirm the new tests fail**
+- [x] **Step 2: Run the shared test scheme after implementation**
 
 Run: `xcodebuild -project NearButFar.xcodeproj -scheme NearButFarTests -destination 'platform=macOS' test`
-Expected: the new tests fail to compile because `CountdownDuration` and the configurable tracker API do not exist yet.
+Expected: the duration validation and tracker tests pass, including the active-countdown duration snapshot.
 
-- [ ] **Step 3: Add the validated duration and capture it at countdown start**
+- [x] **Step 3: Add the validated duration and capture it at countdown start**
 
 In `PresenceTracker.swift`, add a `CountdownDuration` value with default 60 seconds, allowed range 15–180, and validation that `(seconds - 15) % 5 == 0`. Give `PresenceTracker` a configured duration and a separate active duration snapshot. When `missedChallenge` starts a loss, copy the configured duration to the active snapshot; use that snapshot for `secondsRemaining` and `takeWouldLock`; clear it with the loss on a fresh acknowledgement. Add a setter for the configured duration so settings and authenticated updates affect only future loss episodes.
 
@@ -139,12 +140,12 @@ mutating func missedChallenge(at time: ContinuousClock.Instant) {
 
 Update `acknowledge`, `secondsRemaining`, and `takeWouldLock` to clear or use `activeCountdownDuration`. Keep the existing monotonic-clock elapsed-time calculation and replace only the fixed 60-second constant with the captured value.
 
-- [ ] **Step 4: Run shared duration tests and confirm the tracker uses its captured value**
+- [x] **Step 4: Run shared duration tests and confirm the tracker uses its captured value**
 
 Run: `xcodebuild -project NearButFar.xcodeproj -scheme NearButFarTests -destination 'platform=macOS' test`
 Expected: duration validation and tracker tests pass; an active 60-second countdown still expires at 60 seconds after the configured value changes to 30 seconds, and the next countdown uses 30 seconds.
 
-- [ ] **Step 5: Add failing authenticated-message tests**
+- [x] **Step 5: Add authenticated-message tests**
 
 Use the existing `makeEstablishedSessions()` helper to send a new countdown-duration message from the Mac session to the phone session. Also assert that the phone-side decoder rejects a value outside the allowed range or off the 5-second step.
 
@@ -169,11 +170,11 @@ func testCountdownDurationMessageUsesTheAuthenticatedSession() throws {
 }
 ```
 
-- [ ] **Step 6: Add the Mac-to-phone message to `PeerSession`**
+- [x] **Step 6: Add the Mac-to-phone message to `PeerSession`**
 
 Add `.countdownDuration(UInt16)` to `PeerMessage`. Assign it the next unused tag, 11. Encode seconds as a two-byte big-endian unsigned integer in `encodeEnvelope`; decode tag 11 only for the phone and reject wrong-role, wrong-length, out-of-range, and off-step payloads as malformed. Add the Mac sender case to both the operational-message allowlist and authenticated sender-role check, validate outbound values through `CountdownDuration`, and add the phone receiver case to the established-session receive-state allowlist. Keep the existing threshold message first during session setup because the phone uses it to complete its current operational-session transition; send the new duration after that message.
 
-- [ ] **Step 7: Run protocol and full shared tests**
+- [x] **Step 7: Run protocol and full shared tests**
 
 Run: `xcodebuild -project NearButFar.xcodeproj -scheme NearButFarTests -destination 'platform=macOS' test`
 Expected: valid authenticated duration messages arrive as `.countdownDuration`; malformed values fail decode; all existing tests continue to pass.
@@ -189,7 +190,7 @@ Expected: valid authenticated duration messages arrive as `.countdownDuration`; 
 - Modify: `Sources/Mac/MacCoordinator.swift`
 - Modify: `Sources/Mac/MacMenuBarPanel.swift`
 
-- [ ] **Step 1: Load the Mac duration before creating its tracker**
+- [x] **Step 1: Load the Mac duration before creating its tracker**
 
 Add a `countdownDurationSeconds` preference key. Load an integer from `UserDefaults.standard`, validate it with `CountdownDuration`, and use 60 seconds when it is missing or invalid. Initialize `MacCoordinator`'s tracker with both the existing threshold and this duration. Update the tracker reset in `clearOperationalState` to keep using the current selected duration instead of reverting to 60 seconds.
 
@@ -201,7 +202,7 @@ let initialDuration = storedDuration.flatMap { CountdownDuration(validating: $0)
     ?? .defaultDuration
 ```
 
-- [ ] **Step 2: Add a coordinator setter that affects only future countdowns**
+- [x] **Step 2: Add a coordinator setter that affects only future countdowns**
 
 Expose the selected `CountdownDuration` to SwiftUI. The setter must validate its integer input, persist accepted values, update only the tracker's configured duration, and send the duration immediately when an authenticated link is active. Do not reset `tracker.lossStartedAt` or the active duration snapshot.
 
@@ -214,11 +215,11 @@ func setCountdownDuration(_ seconds: Int) {
 
 Implement the published property so its `didSet` persists the accepted value, calls `tracker.setConfiguredDuration(countdownDuration)`, and sends the message on the active authenticated link. Initialization must assign the loaded value and construct the tracker directly so it does not depend on a property observer running during initialization.
 
-- [ ] **Step 3: Send the duration when an authenticated session becomes ready**
+- [x] **Step 3: Send the duration when an authenticated session becomes ready**
 
 At the existing `.ready` handler, preserve `sendThreshold(on:)` as the first operational message, then send the configured duration before battery and app-screen state. Add `sendCountdownDuration(on:)` using the same session/link/peer guards and error handling as `sendThreshold(on:)`. A setting change sends the same message through the active authenticated session.
 
-- [ ] **Step 4: Add the setting under Signal threshold**
+- [x] **Step 4: Add the setting under Signal threshold**
 
 Add a SwiftUI group below the existing threshold group. Show **Time to lock** and the selected value in a header, then a `Slider` with a binding over `15 ... 180` and `step: 5`. Set the accessibility label to **Time to lock**, expose the selected value, and add the approved helper copy:
 
@@ -263,10 +264,14 @@ private func durationLabel(_ seconds: Int) -> String {
 }
 ```
 
-- [ ] **Step 5: Build the Mac app and manually verify preference behavior**
+- [x] **Step 5: Build the Mac app**
 
 Run: `xcodebuild -project NearButFar.xcodeproj -scheme NearButFarMac -destination 'platform=macOS' build`
-Expected: Build Succeeded. In the running Mac app, verify 15 and 180 second endpoints, 5-second increments, the 60-second default, persistence after relaunch, live transfer when paired, and that changing the setting during a countdown does not alter that countdown.
+The PR reports that the Mac build succeeded.
+
+- [ ] **Step 6: Manually verify preference behavior**
+
+In the running Mac app, verify 15 and 180 second endpoints, 5-second increments, the 60-second default, persistence after relaunch, live transfer when paired, and that changing the setting during a countdown does not alter that countdown.
 
 **Task acceptance:** Mac Settings exposes and persists the selected value, new Mac countdowns use it, and connected phones receive it over the authenticated session.
 
@@ -280,9 +285,9 @@ Expected: Build Succeeded. In the running Mac app, verify 15 and 180 second endp
 - Modify: `Sources/iOS/NearButFarPhoneApp.swift`
 - Modify: `Tests/NearButFarTests.swift` (after Task 1)
 
-- [ ] **Step 1: Add phone-model and presentation tests for defaults, receipt, persistence, and countdown copy**
+- [x] **Step 1: Add phone-model and presentation tests for defaults, receipt, persistence, and countdown copy**
 
-Test that a phone with no saved duration uses 60 seconds, that an authenticated 30-second message updates the configured duration, that a new `PhoneModel` loads the saved value, and that receipt during an active countdown does not alter that active countdown. Add presentation tests proving weak signal says **Locks in 45s** with app-screen/macOS-unlocked clarification, while connection loss still says **Signal lost** and labels its seconds as a local estimate. Put this pure mapping in `PhoneModel.swift` as an internal `PhonePresencePresentation` value with `headline`, `detailsHeadline`, `countdownDisclosure`, and `announcementTitle`; have the SwiftUI view consume those fields so the tests exercise the displayed copy. Give `PhoneModel` a `UserDefaults` initializer parameter defaulting to `.standard` so tests can use a uniquely named defaults suite and remove it after the test.
+Test that a phone with no saved duration uses 60 seconds, that an authenticated 30-second message updates the configured duration, that a new `PhoneModel` loads the saved value, and that receipt during an active countdown does not alter that countdown. Add presentation tests proving weak signal says **Locks in 45s** with no supporting disclosure, while connection loss still says **Signal lost** and labels its seconds as a local estimate. Put this pure mapping in `PhoneModel.swift` as an internal `PhonePresencePresentation` value with `headline`, `detailsHeadline`, `countdownDisclosure`, and `announcementTitle`; have the SwiftUI view consume those fields so the tests exercise the displayed copy. Give `PhoneModel` a `UserDefaults` initializer parameter defaulting to `.standard` so tests can use a uniquely named defaults suite and remove it after the test.
 
 Call `didReceiveAuthenticated(.countdownDuration(91), at:)` directly after a valid 30-second value in a model test and assert that the selected value remains 30; this verifies the model's boundary validation even though `PeerSession` already rejects malformed wire values.
 
@@ -317,7 +322,7 @@ Test the presentation mapping directly with these assertions:
 let weak = PhonePresencePresentation(state: .weakSignalCountdown(45))
 XCTAssertEqual(weak.headline, "Locks in 45s")
 XCTAssertEqual(weak.detailsHeadline, "Weak signal")
-XCTAssertTrue(weak.countdownDisclosure?.contains("macOS stays unlocked") == true)
+XCTAssertNil(weak.countdownDisclosure)
 
 let lost = PhonePresencePresentation(state: .connectionLostCountdown(45))
 XCTAssertEqual(lost.headline, "Signal lost")
@@ -357,8 +362,6 @@ struct PhonePresencePresentation {
 
     var countdownDisclosure: String? {
         switch state {
-        case .weakSignalCountdown:
-            "Near But Far’s app screen only; macOS stays unlocked."
         case .connectionLostCountdown(let seconds):
             "Local estimate: app screen in \(seconds)s; macOS stays unlocked."
         default:
@@ -376,12 +379,12 @@ struct PhonePresencePresentation {
 }
 ```
 
-- [ ] **Step 2: Run the new phone-model tests and confirm they fail**
+- [x] **Step 2: Run the phone-model tests after implementation**
 
 Run: `xcodebuild -project NearButFar.xcodeproj -scheme NearButFarTests -destination 'platform=macOS' test`
-Expected: the new tests fail because `PhoneModel` has no duration preference or message case handling yet.
+Expected: the phone-model tests pass for the default, authenticated receipt, persistence, active-countdown snapshot, and countdown copy.
 
-- [ ] **Step 3: Persist and apply authenticated Mac durations**
+- [x] **Step 3: Persist and apply authenticated Mac durations**
 
 In `PhoneModel`, use injected defaults for both the existing saved signal threshold and the new duration. Load the last valid duration or use 60 seconds. On `.countdownDuration`, validate again at the model boundary, persist the accepted integer, and update the tracker's configured duration. Ignore invalid values without overwriting the cached value. Keep the tracker's active snapshot intact when a new setting arrives. When `didDisconnect` resets the tracker for `.pairingStarted` or `.bluetoothUnavailable`, initialize it with both the saved threshold and cached duration; do not lose the last authenticated Mac duration during a lifecycle reset. Existing `PhoneCentral` already refreshes `PhoneModel` once per second and forwards authenticated messages; do not add another timer or transport path.
 
@@ -396,9 +399,9 @@ case let .countdownDuration(seconds):
     presenceTracker.setConfiguredDuration(duration)
 ```
 
-- [ ] **Step 4: Put the weak-signal countdown in the home headline**
+- [x] **Step 4: Put the weak-signal countdown in the home headline**
 
-Use `PhonePresencePresentation` from Step 1 for the Home headline, status-details label, disclosure, and state-change announcement. Map `.weakSignalCountdown(seconds)` to **“Locks in {seconds}s”** on Home. Keep `.connectionLostCountdown` mapped to **Signal lost** and add its local countdown estimate to supporting text. Add a home-summary disclosure immediately after the large headline and before the signal reading: during weak signal, explain that this activates Near But Far's app screen and macOS remains unlocked; during connection loss, label the seconds as a local estimate and include the same app-screen clarification. Keep the existing signal and threshold details and the current recovery transition to **Nearby**. In Status details, keep **Weak signal** as the state label and use its existing **Time remaining** row so the countdown does not appear twice.
+Use `PhonePresencePresentation` from Step 1 for the Home headline, status-details label, connection-loss disclosure, and state-change announcement. Map `.weakSignalCountdown(seconds)` to **“Locks in {seconds}s”** on Home without explanatory copy below it. Keep `.connectionLostCountdown` mapped to **Signal lost** and show its local countdown estimate as supporting text. Keep the existing signal and threshold details and the current recovery transition to **Nearby**. In Status details, keep **Weak signal** as the state label and use its existing **Time remaining** row so the countdown does not appear twice.
 
 In `PhoneContentView`, derive one presentation value from `model.presenceState` and use its fields:
 
@@ -424,7 +427,7 @@ if let countdownDisclosure {
 }
 ```
 
-- [ ] **Step 5: Announce state changes, not every countdown tick**
+- [x] **Step 5: Announce state changes, not every countdown tick**
 
 The current `.onChange(of: statusTitle)` posts a VoiceOver announcement. Once `statusTitle` includes the changing seconds, that would announce every second. Change it to `.onChange(of: presencePresentation.announcementTitle)` and post the new title:
 
@@ -445,7 +448,7 @@ return "Phone presence: \(presencePresentation.headline). \(disclosure)\(context
 
 Do not append a second countdown value: the weak-signal headline already contains it, and the connection-loss disclosure labels its seconds as a local estimate.
 
-- [ ] **Step 6: Run phone-model tests and build the iPhone app**
+- [x] **Step 6: Run phone-model tests and build the iPhone app**
 
 Run: `xcodebuild -project NearButFar.xcodeproj -scheme NearButFarTests -destination 'platform=macOS' test`
 Expected: phone-model tests pass for default, last-synced persistence, active-countdown snapshot, recovery, and the distinct connection-loss state.
@@ -468,7 +471,7 @@ Expected: Build Succeeded.
 
 Confirm the Mac setting, authenticated message direction and validation, last-synced phone behavior, active-countdown snapshot, recovery behavior, copy, accessibility announcements, and all scope boundaries match `docs/superpowers/specs/2026-11-28-shared-countdown-duration-design.md`.
 
-- [ ] **Step 2: Run the full Xcode test scheme and both app builds**
+- [x] **Step 2: Run the full Xcode test scheme and both app builds**
 
 Run: `xcodebuild -project NearButFar.xcodeproj -scheme NearButFarTests -destination 'platform=macOS' test`
 Expected: all tests pass.
@@ -483,7 +486,7 @@ Expected: Build Succeeded.
 
 On a paired Mac and iPhone, confirm the Mac setting's default, endpoints, and 5-second increments; change it and verify the phone receives it; start a countdown, change the setting, and verify the active countdown is unchanged; recover with a strong sample; disconnect and verify the phone uses the last received duration; confirm the fallback is 60 seconds when no duration was received; and verify the app-screen wording never claims macOS is locked.
 
-- [ ] **Step 4: Update README behavior notes if they are stale**
+- [x] **Step 4: Update README behavior notes if they are stale**
 
 Describe the selected Mac duration and iPhone's local countdown estimate without implying native macOS locking or guaranteed iOS background refresh. Do not add any unmeasured BLE or battery claims.
 
@@ -491,8 +494,8 @@ Describe the selected Mac duration and iPhone's local countdown estimate without
 
 Have the review worker inspect the full integrated diff for spec compliance, message-direction validation, countdown races, unintended timer changes, and accessibility copy. Fix accepted findings through `workflow-implementation`, then rerun the required test and build commands above.
 
-**Task acceptance:** The integrated Mac and iPhone builds and test scheme pass, the device walkthrough confirms live synchronization and offline estimates, docs match behavior, and the complete diff passes independent review.
+**Implementation result:** The feature is merged, and PR #19 records 40 passing Xcode tests plus successful Mac and signed iPhone builds. The paired-device walkthrough, manual Mac setting walkthrough, and independent final review remain unrecorded. Do not treat the phone's local countdown as proof that the Mac screen activated.
 
-## Workflow boundary
+## Workflow record
 
-This document completes the **plan** stage only. Execution must use `workflow-implementation`, which dispatches the coding tasks to subagents under the canonical workflow. Do not implement inline or continue to PR, release, deployment, or verification from this plan stage. The repository documents local Xcode builds and physical-device checks but no deployment environment or release sequence.
+The implementation was completed through PR #19. Physical-device verification remains separate from the recorded build and unit-test results. The repository documents local Xcode builds and physical-device checks, but no deployment environment or release sequence.

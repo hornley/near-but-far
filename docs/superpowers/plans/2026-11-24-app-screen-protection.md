@@ -8,6 +8,8 @@
 
 **Tech Stack:** Swift 5, SwiftUI, AppKit, LocalAuthentication, CoreBluetooth, the existing Snow-backed `PeerSession`, XCTest, Xcode. Preserve the macOS 14 and iOS 17 deployment minimums.
 
+**Implementation status:** The app-owned screen is implemented. The [shared countdown design](../specs/2026-11-28-shared-countdown-duration-design.md) replaces the fixed 60-second grace period with the configurable Mac setting. Physical paired-device verification remains pending.
+
 ---
 
 ## Review result and planning decisions
@@ -18,7 +20,7 @@ The spec is ready for an implementation plan. Its ownership boundaries match the
 - If monitoring is turned off while the screen is active, keep authenticated challenges running only to detect a fresh return sample. Do not trigger new automatic screens while monitoring is off. This preserves the specified return path without dismissing the active screen as a side effect of the toggle.
 - Send the current authenticated app-screen state as soon as a secure phone session is ready. On disconnect, the phone shows Unavailable until it receives the next authenticated state.
 - In the Mac menu, enable **Lock now** as a local activation action. Remove the menu's **Unlock** action; the screen card remains the only local dismissal path and invokes macOS authentication. The iPhone's **Unlock** remains an authenticated remote command.
-- Keep automatic screen activation gated by the existing 60-second tracker, and keep Bluetooth unavailable from being treated as proof of absence.
+- Keep automatic screen activation gated by the configured tracker duration, which defaults to 60 seconds. Bluetooth unavailable is not proof of absence.
 
 ## Files
 
@@ -138,7 +140,7 @@ Expected: the Mac app builds with the new view and controller. Keep runtime pres
 
 - [x] **Step 1: Add coordinator-owned screen state and explicit activation/dismissal entry points**
 
-Add a read-only published app-screen state and route policy transitions through coordinator methods. Manual phone activation presents immediately. Automatic activation occurs only after the existing `PresenceTracker` reports its single 60-second expiry while monitoring is enabled. Bluetooth unavailable never starts an automatic away timer. Keep app-screen state in memory only; a process restart starts inactive and still requires fresh authenticated presence for monitoring.
+Add a read-only published app-screen state and route policy transitions through coordinator methods. Manual phone activation presents immediately. Automatic activation occurs only after `PresenceTracker` reports that the configured duration has expired while monitoring is enabled. Bluetooth unavailable never starts an automatic away timer. Keep app-screen state in memory only; a process restart starts inactive and still requires fresh authenticated presence for monitoring.
 
 - [x] **Step 2: Handle authenticated phone commands**
 
@@ -154,7 +156,7 @@ Turning monitoring off prevents new automatic activations and does not dismiss t
 
 - [x] **Step 5: Report Bluetooth unavailability before link teardown**
 
-When the radio leaves `.poweredOn`, have `MacPeripheral` report the Bluetooth-unavailable state to `MacCoordinator` before closing or invalidating links, or carry an equivalent typed cause through teardown. The coordinator must process that state before any resulting disconnect callbacks and must not record shutdown-induced link loss as away evidence. Bluetooth unavailable alone never starts an away timer or triggers an automatic screen. Preserve real connection loss while Bluetooth remains powered as away evidence for the existing 60-second grace period.
+When the radio leaves `.poweredOn`, have `MacPeripheral` report the Bluetooth-unavailable state to `MacCoordinator` before closing or invalidating links, or carry an equivalent typed cause through teardown. The coordinator must process that state before any resulting disconnect callbacks and must not record shutdown-induced link loss as away evidence. Bluetooth unavailable alone never starts an away timer or triggers an automatic screen. Preserve real connection loss while Bluetooth remains powered as away evidence for the configured grace period.
 
 - [x] **Step 6: Synchronize state on secure session readiness and disconnect**
 
@@ -166,7 +168,7 @@ Use the view's callback seam to evaluate `LAContext` with `.deviceOwnerAuthentic
 
 - [ ] **Step 8: Exercise coordinator policy integration**
 
-Test or manually drive these observable sequences: 59 seconds of weak/lost presence does not activate; expiry does; fresh recovery before expiry cancels; Bluetooth-unavailable state reaches the coordinator before link teardown and causes no away evidence or activation; connection loss while Bluetooth remains powered follows the existing 60-second away path; monitoring off prevents a new automatic activation while manual activation still works; turning monitoring off during an active screen leaves it visible; fresh strong return dismisses only when armed; explicit dismissal does not retrigger during the same away episode.
+Test or manually drive these observable sequences: one second less than the configured duration of weak/lost presence does not activate; expiry does; fresh recovery before expiry cancels; Bluetooth-unavailable state reaches the coordinator before link teardown and causes no away evidence or activation; connection loss while Bluetooth remains powered follows the configured away path; monitoring off prevents a new automatic activation while manual activation still works; turning monitoring off during an active screen leaves it visible; fresh strong return dismisses only when armed; explicit dismissal does not retrigger during the same away episode.
 
 ### Task 4: Enable phone controls and show authenticated app-screen state
 
@@ -243,7 +245,7 @@ On each supported macOS version, while the overlay is active, exercise Command-T
 
 - [ ] **Step 4: Walk through the authenticated phone and presence paths**
 
-With paired devices, verify immediate phone Lock now, authenticated phone Unlock, auto activation at the existing 60-second boundary, strong RSSI recovery before expiry, recovery after the manual screen was activated while nearby, reconnect without RSSI, Bluetooth unavailable while active, monitoring off while active, and status synchronization after reconnect. Verify the overlay never disappears from connection alone and no stale/unauthenticated/replayed message changes it.
+With paired devices, verify immediate phone Lock now, authenticated phone Unlock, auto activation at the configured countdown boundary, strong RSSI recovery before expiry, recovery after the manual screen was activated while nearby, reconnect without RSSI, Bluetooth unavailable while active, monitoring off while active, and status synchronization after reconnect. Verify the overlay never disappears from connection alone and no stale/unauthenticated/replayed message changes it.
 
 - [x] **Step 5: Update the handoff with evidence and remaining physical checks**
 
@@ -251,7 +253,7 @@ Record the tested Mac model/macOS version, display setup, phone/iOS version, exa
 
 ## Self-review against the spec
 
-- Automatic trigger, existing threshold, 60-second grace period, and recovery cancellation: Tasks 1 and 3.
+- Automatic trigger, existing threshold, configured grace period, and recovery cancellation: Tasks 1 and 3.
 - Authenticated phone activation/dismissal and authenticated state: Tasks 1, 3, and 4.
 - Return requires fresh strong RSSI; reconnect alone is insufficient: Tasks 1, 3, 4, and 6.
 - Manual screen while nearby stays active until explicit dismissal or an observed away-then-return cycle: Tasks 1 and 3.
@@ -259,7 +261,7 @@ Record the tested Mac model/macOS version, display setup, phone/iOS version, exa
 - LocalAuthentication uses the system prompt; cancellation/failure does not dismiss; no app password handling: Task 2 exposes the callback seam, Task 3 owns authentication, and Task 6 verifies the behavior.
 - VoiceOver and adaptive localized design: Tasks 2 and 6.
 - Phone says App screen Active/Inactive/Unavailable and never claims macOS lock state: Tasks 4 and 5.
-- Bluetooth shutdown is not treated as away evidence or allowed to clear an active screen; Bluetooth-on connection loss remains eligible for the 60-second away trigger: Task 3.
+- Bluetooth shutdown is not treated as away evidence or allowed to clear an active screen; Bluetooth-on connection loss remains eligible for the configured away trigger: Task 3.
 - Physical BLE/pairing/recovery checks remain explicitly open: Task 6.
 
 ## Execution handoff

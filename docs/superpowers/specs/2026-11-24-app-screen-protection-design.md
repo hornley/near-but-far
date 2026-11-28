@@ -1,8 +1,8 @@
 # App Screen Protection Design
 
-**Status:** The app-overlay direction was approved by the user on 2026-11-24. This detailed spec is ready for user review before implementation.
+**Status:** Approved by the user on 2026-11-24 and implemented. The later [shared countdown design](2026-11-28-shared-countdown-duration-design.md) makes the grace period configurable. Physical paired-device validation remains pending.
 
-**Scope:** Re-scope Issue #2's unavailable Lock now and Unlock controls to operate an app-owned screen overlay. This replaces the earlier requirement that the app invoke and confirm macOS's secure lock screen. It does not change Issue #1 sampling intervals, the five-second response/retry timing, the ten-second phone fallback, the configured signal threshold, or the 60-second away grace period.
+**Scope:** Re-scope Issue #2's unavailable Lock now and Unlock controls to operate an app-owned screen overlay. This replaces the earlier requirement that the app invoke and confirm macOS's secure lock screen. The grace period uses the Mac's configured countdown duration, described in the [shared countdown design](2026-11-28-shared-countdown-duration-design.md). The 60-second default, sampling interval, five-second response/retry timing, ten-second phone fallback, and signal-threshold behavior remain unchanged.
 
 ## Goal and limits
 
@@ -27,7 +27,7 @@ The card is an accessible control that opens macOS's Local Authentication prompt
 ### Showing the screen
 
 - An authenticated **Lock now** request from the paired iPhone shows the overlay immediately.
-- When monitoring is enabled, the existing Mac presence tracker shows it after the existing 60-second weak-signal or connection-loss grace period expires.
+- When monitoring is enabled, the Mac presence tracker shows the overlay after the configured weak-signal or connection-loss grace period expires.
 - A fresh stronger RSSI sample before expiry cancels the pending automatic screen.
 - Bluetooth unavailable is not proof that the phone is away and does not trigger the overlay.
 - If Bluetooth becomes unavailable while the overlay is already active, keep the overlay active; only local authentication can dismiss it until a secure phone session returns.
@@ -59,7 +59,7 @@ These options suppress common exits while the app is active. They do not prevent
 
 ## Acceptance criteria
 
-- Automatic screen activation follows the existing presence threshold and 60-second grace period. A fresh recovery sample before expiry prevents activation.
+- Automatic screen activation follows the existing presence threshold and configured grace period. A fresh recovery sample before expiry prevents activation.
 - The paired iPhone can activate and dismiss the screen through authenticated commands, and the phone shows the Mac's authenticated app-screen state.
 - A fresh return sample dismisses an away-triggered screen; reconnect alone does not. A manual lock made while the phone is already nearby remains active until explicit unlock, local authentication, or a complete away-then-return transition.
 - The supplied design adapts to each active display. Ordinary pointer and keyboard input cannot reach applications behind the overlay while it is visible.

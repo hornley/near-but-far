@@ -1,13 +1,14 @@
 # Shared countdown duration and iPhone countdown design
 
 **Status:** Approved by user on 2026-11-28
+**Implementation:** The configurable countdown feature merged in [PR #19](https://github.com/hornley/near-but-far/pull/19). Its Xcode test scheme reported 40 passed and 0 failed, and the Mac and signed iPhone builds succeeded. The paired-device countdown walkthrough remains unrecorded.
 **Issues:** [#11](https://github.com/hornley/near-but-far/issues/11), [#12](https://github.com/hornley/near-but-far/issues/12)
 
 ## Goal
 
 Let the user choose how long Near But Far waits before activating its app-owned Mac screen, and show the active countdown prominently on iPhone. Both devices use the Mac's configured duration when it is available. The countdown and its copy must not claim that macOS is locked.
 
-## Current behavior
+## Behavior before this change
 
 `PresenceTracker` uses a fixed 60-second grace period. The Mac and iPhone each track presence independently. The Mac can activate Near But Far's app-owned screen when its timer expires. The iPhone shows **Weak signal** as the main headline and exposes its remaining time only in Status details. The phone can also continue a local estimate after losing the connection, so its start time may differ from the Mac's.
 
@@ -66,4 +67,4 @@ Add behavior tests for the supported duration range and increments, default and 
 
 ## Integration note
 
-Issue #10 is in progress and also changes Mac Settings. Integrate the duration control after that settings work is available, or coordinate both changes in the same branch, to avoid concurrent edits to the settings panel.
+Issue #10's Mac Settings work was integrated before the countdown duration changes merged in PR #19.

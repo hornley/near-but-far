@@ -1,22 +1,23 @@
 # Near But Far
 
 **Logo mark:** `nbt`
-**Status:** The current branch implements one-use QR pairing, authenticated BLE presence, persistent monitoring preference, and the approved status-first UI. Issue #1's one-second active sampling is implemented; physical validation remains pending. Issue #2 remains open because verified Mac lock and unlock actions are unavailable.
+**Current status (2026-11-28):** This file preserves the original secure-lock goal and early BLE prototype evidence. The current implementation uses an app-owned screen and a configurable countdown. It does not lock or observe macOS's secure lock state. See the [current behavior in the README](README.md), the [app-screen design](docs/superpowers/specs/2026-11-24-app-screen-protection-design.md), and the [shared countdown design](docs/superpowers/specs/2026-11-28-shared-countdown-duration-design.md).
 
 ## Implementation status
 
-- The current branch schedules active Mac challenges about once per second while keeping the five-second Mac response/retry timing, ten-second iPhone fallback, `-70 dBm` test threshold, and 60-second test countdown.
+- The current branch schedules active Mac challenges about once per second while keeping the five-second Mac response/retry timing and ten-second iPhone fallback. The Mac owns the persisted 15–180 second countdown setting, in 5-second steps, with a 60-second default. It sends the selected value to the phone over the authenticated session.
 - Physical validation of this cadence and its timeout behavior remains pending. iOS may throttle or suspend background BLE work.
 - Snow 0.10.0 passed the reviewed Rust-to-Swift C ABI gate and is used by the pairing and authenticated BLE session path on macOS 14 and iOS 17 targets. Its tag contains eight remediations validated by Trail of Bits; it does not mean the exact release received a full audit, and two informational findings were not among those validated fixes. Physical QR pairing, background reliability, and range behavior still need device validation.
-- Lock now and Unlock remain unavailable. The app neither requests nor confirms Mac lock state.
+- The iPhone countdown uses the latest authenticated duration, or 60 seconds if it has not received one. A running countdown keeps its starting duration. The phone shows **Locks in {seconds}s** for weak signal and **Signal lost** with a local estimate after connection loss.
+- The countdown activates Near But Far's app-owned screen. It does not lock macOS. The app does not observe macOS's secure lock state.
 
-## Product goal
+## Original product goal (superseded)
 
 Near But Far is a local macOS utility that locks the Mac when its paired iPhone moves out of Bluetooth range. Bluetooth reports a lost connection, not a physical distance: range loss, radio interference, Bluetooth being disabled, and the companion app stopping can all look the same.
 
 The production utility should use macOS's secure lock screen and leave authentication to macOS. A custom screen is not security. While locked, the Mac should stay awake; the display follows the user's macOS timeout, including on battery. Returning to range never unlocks the Mac automatically.
 
-## Confirmed behavior
+## Original design decisions and prototype behavior
 
 - Use a small iPhone companion app and local Bluetooth Low Energy (BLE); no router, account, or cloud service.
 - The Mac advertises a BLE service. The iPhone companion scans for it and connects, including while in the background where iOS permits.
@@ -25,9 +26,9 @@ The production utility should use macOS's secure lock screen and leave authentic
 - Keep the grace period configurable, with 60 seconds as the initial value.
 - The approved Quiet Graphite mockup is a visual reference. The production app must invoke macOS's native secure lock screen, not cover the session with a custom window.
 
-## Production security gate
+## Original secure-lock gate (superseded by the app-screen design)
 
-The approved one-time QR enrollment, pinned identity, and authenticated BLE session path are implemented on this branch. Physical pairing and monitoring checks remain open. Keep the app's presence status informational: no supported macOS lock request and trustworthy lock-state confirmation have been established, so Lock now and Unlock remain disabled and no lock message is sent.
+The original design kept Lock now and Unlock disabled because it had no supported macOS lock request or trustworthy lock-state confirmation. The approved app-screen design replaced those disabled controls with authenticated controls for Near But Far's app-owned screen. Neither control locks or observes macOS's secure lock state.
 
 ## BLE feasibility prototype
 

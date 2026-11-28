@@ -1,6 +1,6 @@
 # Near But Far app design
 
-**Superseded implementation note (2026-11-24):** The app-screen design now replaces this document's disabled lock-control and unavailable-state guidance. The current app has a separate app-screen state and does not observe or change macOS secure-lock state.
+**Superseded design note (2026-11-24):** This document records the initial product design. Later app-screen and countdown designs replace its disabled-control guidance, native-lock goal, and fixed 60-second countdown. See the [app-screen design](2026-11-24-app-screen-protection-design.md), the [shared countdown design](2026-11-28-shared-countdown-duration-design.md), and the [README](../../../README.md) for current behavior. The app does not observe or change macOS secure-lock state.
 
 
 **Status:** Approved by user on 2026-11-23
