@@ -73,10 +73,12 @@ struct MacMenuBarPanel: View {
                     .foregroundStyle(coordinator.isSubscribed ? .green : .secondary)
                 Text(statusTitle)
                     .font(.title3.weight(.semibold))
-                Text(statusDetail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                if let statusDetail {
+                    Text(statusDetail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
                 Text(coordinator.lastRSSI.map { "iPhone signal · \($0) dBm" } ?? "Waiting for iPhone signal")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -94,13 +96,6 @@ struct MacMenuBarPanel: View {
                     .disabled(!coordinator.canLockNow)
             }
             .frame(maxWidth: .infinity)
-
-            Text("App screen · \(coordinator.appScreenState == .active ? "Active" : "Inactive")")
-                .font(.caption.weight(.medium))
-                .frame(maxWidth: .infinity)
-            Text("This app screen is a deterrent; it does not lock macOS.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -205,9 +200,9 @@ struct MacMenuBarPanel: View {
         return coordinator.isSubscribed ? "iPhone nearby" : "Waiting for iPhone"
     }
 
-    private var statusDetail: String {
+    private var statusDetail: String? {
         if coordinator.bluetoothState != "Bluetooth on" { return "Turn on Bluetooth on this Mac to resume monitoring." }
-        if !coordinator.monitoringEnabled { return "Presence monitoring is off." }
+        if !coordinator.monitoringEnabled { return nil }
         if let countdown = coordinator.countdown, countdown > 0 { return "\(countdown) seconds remaining" }
         if coordinator.isSubscribed { return "Authenticated phone presence received." }
         return "No authenticated phone presence yet."
