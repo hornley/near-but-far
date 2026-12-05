@@ -32,13 +32,36 @@ Set the root frame to:
 
 This adjusts Home, Settings, and Pair iPhone together because all pages are inside the same root `VStack`. Keep `.padding(16)` and all content unchanged. Moving the pointer away without clicking leaves the popover visible; clicking outside dismisses it.
 
-- [ ] **Step 2: Commit the focused changes**
-
-Commit the panel, spec, and plan changes with:
+- [ ] **Step 2: Commit the implementation and updated notes**
 
 ```bash
 git add Sources/Mac/MacMenuBarPanel.swift docs/superpowers/specs/2026-12-06-slim-menu-popover-design.md docs/superpowers/plans/2026-12-06-slim-menu-popover.md
 git commit -m "ui: slim menu bar popover to 300pt"
 ```
 
-Expected: the commit contains the 300 pt frame change and these spec and plan updates. Do not build, run tests, launch, or push as part of this task.
+Expected: the commit contains the 300 pt frame change and the corresponding spec and plan updates.
+
+## Task 2: Build and relaunch the updated Mac app
+
+**Files:**
+- No source changes.
+
+- [ ] **Step 1: Build the Mac scheme**
+
+Run from the repository root:
+
+```bash
+xcodebuild -quiet -project NearButFar.xcodeproj -scheme NearButFarMac -destination 'platform=macOS' -derivedDataPath /tmp/NearButFar-issue24-derived build
+```
+
+Expected: exit status 0 and the app at `/tmp/NearButFar-issue24-derived/Build/Products/Debug/Near But Far.app`.
+
+- [ ] **Step 2: Relaunch one instance of the built app**
+
+Check whether a process from this build path is running. Close that instance before starting the rebuilt app, then run:
+
+```bash
+open -n '/tmp/NearButFar-issue24-derived/Build/Products/Debug/Near But Far.app'
+```
+
+Confirm one process from that path remains running. The computer-use tool timed out when attaching to this menu-bar-only app, so report process-level launch confirmation separately from visual verification.
