@@ -24,7 +24,7 @@ struct MacMenuBarPanel: View {
             }
         }
         .padding(16)
-        .frame(width: 380)
+        .frame(width: 300)
     }
 
     @ViewBuilder
@@ -79,10 +79,12 @@ struct MacMenuBarPanel: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
-                Text(coordinator.lastRSSI.map { "iPhone signal · \($0) dBm" } ?? "Waiting for iPhone signal")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 2)
+                if let lastRSSI = coordinator.lastRSSI {
+                    Text("iPhone signal · \(lastRSSI) dBm")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
