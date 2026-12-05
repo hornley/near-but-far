@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Make the macOS menu bar popover 300 pt wide while keeping its existing content and controls usable.
+**Goal:** Make the macOS menu bar popover 300 pt wide while keeping its existing content and controls usable. Omit the “Waiting for iPhone signal” placeholder when RSSI is unavailable, and retain the actual signal reading when RSSI is available.
 
 **Architecture:** `MacMenuBarPanel` owns the fixed width shared by the Home, Settings, and Pair iPhone pages. Set that single frame to 300 pt; retain the existing 16 pt padding and rely on SwiftUI text wrapping for longer descriptions. Preserve pointer-away persistence and outside-click dismissal; the existing transient popover behavior and mouse-down monitor provide the dismissal behavior.
 
@@ -40,6 +40,8 @@ git commit -m "ui: slim menu bar popover to 300pt"
 ```
 
 Expected: the commit contains the 300 pt frame change and the corresponding spec and plan updates.
+
+Acceptance: the waiting-for-signal placeholder is omitted when RSSI is unavailable, and the actual signal reading remains visible when RSSI is available.
 
 ## Task 2: Build and relaunch the updated Mac app
 

@@ -19,3 +19,4 @@ Make the macOS menu bar popover less wide while preserving its current content a
 - Moving the pointer away without clicking leaves the popover visible.
 - Clicking outside dismisses the popover.
 - Existing navigation and copy remain unchanged.
+- The “Waiting for iPhone signal” placeholder is omitted when RSSI is unavailable, and the actual signal reading remains visible when RSSI is available.
