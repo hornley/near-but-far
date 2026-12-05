@@ -24,7 +24,7 @@ struct MacMenuBarPanel: View {
             }
         }
         .padding(16)
-        .frame(width: 380)
+        .frame(width: 340)
     }
 
     @ViewBuilder
