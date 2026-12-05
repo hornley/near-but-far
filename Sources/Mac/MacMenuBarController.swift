@@ -6,6 +6,7 @@ final class MacMenuBarController: NSObject {
     private let popover = NSPopover()
     private let quitMenu = NSMenu()
     private var hostingController: NSHostingController<MacMenuBarPanel>!
+    private var outsideClickMonitor: Any?
 
     override init() {
         super.init()
@@ -14,6 +15,12 @@ final class MacMenuBarController: NSObject {
 
         popover.behavior = .transient
         popover.contentViewController = hostingController
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, self.popover.isShown else { return }
+                self.closePopover()
+            }
+        }
 
         if let button = statusItem.button {
             button.image = NSImage(systemSymbolName: "dot.radiowaves.left.and.right", accessibilityDescription: "Near But Far")
@@ -33,6 +40,12 @@ final class MacMenuBarController: NSObject {
         )
         quitItem.target = NSApp
         quitMenu.addItem(quitItem)
+    }
+
+    deinit {
+        if let outsideClickMonitor {
+            NSEvent.removeMonitor(outsideClickMonitor)
+        }
     }
 
     @objc private func handleStatusItemClick(_ sender: Any?) {
