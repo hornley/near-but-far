@@ -156,7 +156,7 @@ struct PairingView: View {
     private func destructiveTitle(for action: PairingConfirmation) -> String {
         switch action {
         case .forgetPhone: return "Forget phone"
-        case .replacePhone: return "Forget current phone and continue"
+        case .replacePhone: return "Forget iPhone"
         }
     }
 }
