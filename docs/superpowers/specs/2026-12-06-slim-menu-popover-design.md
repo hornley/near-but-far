@@ -6,13 +6,16 @@ Make the macOS menu bar popover less wide while preserving its current content a
 
 ## Design
 
-- Change `MacMenuBarPanel` from a fixed width of 380 pt to 340 pt.
+- Set `MacMenuBarPanel` to a fixed width of 300 pt.
 - Keep the existing 16 pt outer padding and all current control spacing.
 - Allow longer settings descriptions to wrap within the narrower panel.
-- Do not change popover dismissal, navigation, or panel content.
+- Keep the popover visible when the pointer moves away without clicking.
+- Keep outside-click dismissal, navigation, and panel content unchanged.
 
 ## Acceptance criteria
 
-- The popover content view is 340 pt wide.
+- The popover content view is 300 pt wide.
 - Home, Settings, and Pair iPhone pages remain usable at the narrower width.
-- Existing popover interactions and copy remain unchanged.
+- Moving the pointer away without clicking leaves the popover visible.
+- Clicking outside dismisses the popover.
+- Existing navigation and copy remain unchanged.
