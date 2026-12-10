@@ -43,8 +43,9 @@ See `Sources/Shared/PeerSession.swift`, `Sources/Shared/BLEProtocol.swift`, `Sou
 
 ### Phone interaction and state
 
-- Add a Remote Control area to the paired iPhone app. Show connection status, the Mac's current app-screen state, and Activate/Dismiss actions.
-- Keep Bluetooth presence connected through its existing BLE session. When BLE is unavailable, open a TCP connection to the saved Tailscale endpoint on demand while the Remote Control area is foregrounded. If both connections are available, prefer BLE for the existing nearby controls.
+- Keep the existing iPhone status screen and single app-screen action button. Add a saved, editable Tailscale IP-and-port endpoint for the paired Mac.
+- Keep Bluetooth presence connected through its existing BLE session. When BLE is unavailable, open a TCP connection to the saved Tailscale endpoint on demand while the existing iPhone status screen is foregrounded. If both connections are available, prefer BLE for the existing nearby controls.
+- Reuse the existing signal line as the active control-path indicator: show the Bluetooth RSSI (for example, `-67 dBm`) when the app-screen action uses BLE; show exactly `Tailscale` when the action uses the remote connection. Do not add a separate `Nearby · Bluetooth` or `Remote · Tailscale` label or another route badge. The Status Details signal row follows the same rule and does not show a stale RSSI as the active route.
 - Show state reported by the Mac only. Use BLE while its authenticated session is available; otherwise use the remote session. If neither session is authenticated, display the state as unavailable rather than inferring it from an old response.
 - Activate and dismiss are explicit, repeatable actions. Do not use a blind toggle command. After reconnect, wait for the Mac's fresh state snapshot before enabling another action.
 - Existing local authentication on the Mac screen remains unchanged. A remote dismiss dismisses Near But Far's app screen; it does not unlock the macOS account.
@@ -70,6 +71,7 @@ See `Sources/Shared/PeerSession.swift`, `Sources/Shared/BLEProtocol.swift`, `Sou
 
 - With both devices connected to the same tailnet, an enabled Mac app accepts a fresh authenticated session from the paired iPhone at the configured IP and port.
 - The paired iPhone can activate and dismiss the app screen remotely, and receives the Mac's current active/inactive state.
+- The existing iPhone signal line shows an RSSI reading for BLE control and `Tailscale` for remote control. It does not show a separate transport badge or duplicate app-screen controls.
 - Changes from automatic presence monitoring, BLE commands, remote commands, and local authentication are reflected over every active authenticated session.
 - A client without the paired identity cannot change the app-screen state, even if it can reach the TCP port from the tailnet.
 - Disabling Remote Control, disconnecting Tailscale, stopping the Mac app, or sleeping the Mac makes the phone show the Mac as unavailable.
