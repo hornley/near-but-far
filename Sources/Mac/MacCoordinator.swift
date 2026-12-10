@@ -29,6 +29,14 @@ final class MacCoordinator: ObservableObject {
     @Published private(set) var pairingStatus = ""
     @Published private(set) var pairingCapability: PairingCapability
     @Published private(set) var appScreenState: AppScreenState = .inactive
+    @Published var remoteControlEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(remoteControlEnabled, forKey: Self.remoteControlPreferenceKey)
+            refreshRemoteControl()
+        }
+    }
+    @Published private(set) var remoteControlStatus = "Remote Control is off."
+    @Published private(set) var remoteControlEndpoint: String?
     @Published private(set) var macBatteryPercentage: UInt8?
     @Published var monitoringEnabled: Bool {
         didSet {
@@ -57,6 +65,16 @@ final class MacCoordinator: ObservableObject {
     private var pairingLink: LinkID?
     private var candidateID: CandidateID?
     private var securePeerID: UUID?
+    private struct RemoteSession {
+        let session: PeerSession
+        let link: LinkID
+        var framer = TCPRecordFramer()
+        var authenticated = false
+        var authenticationDeadline: Task<Void, Never>?
+    }
+    private let remoteListener = MacRemoteControlListener()
+    private var remoteSessions: [LinkID: RemoteSession] = [:]
+    private var terminationObserver: NSObjectProtocol?
     private var pairingExpiryTask: Task<Void, Never>?
     private var schedule = ChallengeSchedule()
     private var tracker: PresenceTracker
@@ -76,6 +94,7 @@ final class MacCoordinator: ObservableObject {
     private static let monitoringPreferenceKey = "monitoringEnabled"
     private static let thresholdPreferenceKey = "signalThresholdDBm"
     private static let countdownDurationPreferenceKey = "countdownDurationSeconds"
+    private static let remoteControlPreferenceKey = "remoteControlEnabled"
 
     var pairingAvailabilityMessage: String {
         if case let .unavailable(reason) = pairingCapability { return reason }
@@ -117,6 +136,7 @@ final class MacCoordinator: ObservableObject {
         self.peripheral = peripheral ?? MacPeripheral()
         self.identityStore = identityStore ?? MacPairedIdentityStore()
         self.pairingCapability = pairingCapability
+        remoteControlEnabled = UserDefaults.standard.bool(forKey: Self.remoteControlPreferenceKey)
         monitoringEnabled = UserDefaults.standard.bool(forKey: Self.monitoringPreferenceKey)
         let storedThreshold = UserDefaults.standard.object(forKey: Self.thresholdPreferenceKey) as? Int
         let initialThreshold = storedThreshold.flatMap { SignalThreshold(validating: Int16(clamping: $0)) } ?? .default
@@ -139,6 +159,12 @@ final class MacCoordinator: ObservableObject {
             self.pairingCapability = .unavailable(self.pairingStatus)
         }
         self.peripheral.onEvent = { [weak self] event in self?.handle(event) }
+        remoteListener.onEvent = { [weak self] event in self?.handleRemote(event) }
+        remoteListener.onStateChange = { [weak self] in
+            guard let self else { return }
+            self.remoteControlStatus = self.remoteListener.status
+            self.remoteControlEndpoint = self.remoteListener.endpoint
+        }
         batteryMonitor.onRefresh = { [weak self] value in
             guard let self else { return }
             self.macBatteryPercentage = value
@@ -149,6 +175,14 @@ final class MacCoordinator: ObservableObject {
         }
         macBatteryPercentage = batteryMonitor.percentage
         if monitoringEnabled { beginMonitoringEpoch() }
+        refreshRemoteControl()
+        terminationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.stopRemoteControlForShutdown() }
+        }
         displayTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.refreshDisplay() }
         }
@@ -187,7 +221,9 @@ final class MacCoordinator: ObservableObject {
             closePairingSession()
             try identityStore.forgetPairedIdentity()
             pairedPhoneFingerprint = nil
-            beginPairing()
+            closeRemoteSessions()
+            refreshRemoteControl()
+            _ = beginPairing()
         } catch {
             pairingStatus = "Could not replace the paired phone. Check Keychain access and try again."
         }
@@ -203,11 +239,13 @@ final class MacCoordinator: ObservableObject {
         do {
             try identityStore.forgetPairedIdentity()
             pairedPhoneFingerprint = nil
+            closeRemoteSessions()
             pairingStatus = "No phone is paired."
         } catch {
             pairingStatus = "Could not remove the paired phone from Keychain."
         }
         clearOperationalState(resetPresence: true)
+        refreshRemoteControl()
     }
 
     func cancelPairing() {
@@ -282,6 +320,137 @@ final class MacCoordinator: ObservableObject {
         }
     }
 
+    private func refreshRemoteControl() {
+        let paired = pairedPhoneFingerprint != nil
+        remoteListener.configure(enabled: remoteControlEnabled, paired: paired)
+        remoteControlStatus = remoteListener.status
+        remoteControlEndpoint = remoteListener.endpoint
+    }
+
+    private func stopRemoteControlForShutdown() {
+        remoteListener.stopForApplicationShutdown()
+        closeRemoteSessions()
+        remoteControlStatus = remoteListener.status
+        remoteControlEndpoint = nil
+    }
+
+    private func handleRemote(_ event: MacRemoteControlEvent) {
+        switch event {
+        case let .opened(link):
+            guard remoteControlEnabled, pairedPhoneFingerprint != nil else {
+                remoteListener.close(link)
+                return
+            }
+            let session = PeerSession(role: .mac, store: identityStore, intent: .reconnect)
+            let authenticationDeadline = Task { @MainActor [weak self, weak session] in
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled,
+                      let self,
+                      let session,
+                      let remote = self.remoteSessions[link],
+                      remote.session === session,
+                      !remote.authenticated else { return }
+                self.closeRemoteSession(link)
+            }
+            remoteSessions[link] = RemoteSession(
+                session: session,
+                link: link,
+                authenticationDeadline: authenticationDeadline
+            )
+            do { sendRemote(try session.start(on: link), on: link) }
+            catch { closeRemoteSession(link) }
+        case let .record(link, bytes):
+            guard var remote = remoteSessions[link] else { remoteListener.close(link); return }
+            do {
+                let records = try remote.framer.append(bytes)
+                remoteSessions[link] = remote
+                for record in records {
+                    guard let active = remoteSessions[link] else { return }
+                    sendRemote(try active.session.receive(record, from: link), on: link)
+                }
+            } catch { closeRemoteSession(link) }
+        case let .closed(link):
+            closeRemoteSession(link)
+        }
+    }
+
+    private func sendRemote(_ effects: SessionEffects, on link: LinkID) {
+        guard remoteSessions[link] != nil else { remoteListener.close(link); return }
+        if !effects.outbound.isEmpty, !remoteListener.send(effects.outbound, on: link) {
+            closeRemoteSession(link)
+            return
+        }
+        for event in effects.events {
+            guard var remote = remoteSessions[link] else { return }
+            switch event {
+            case .ready:
+                remote.authenticated = true
+                remote.authenticationDeadline?.cancel()
+                remote.authenticationDeadline = nil
+                remoteSessions[link] = remote
+                sendThreshold(onRemote: link)
+                sendAppScreenState(onRemote: link)
+            case let .received(verified):
+                guard remote.authenticated, verified.message == .appScreenCommand(.activate) || verified.message == .appScreenCommand(.dismiss) else {
+                    closeRemoteSession(link)
+                    return
+                }
+                switch verified.message {
+                case let .appScreenCommand(command):
+                    let priorState = appScreenPolicy.state
+                    switch command {
+                    case .activate: activateAppScreen()
+                    case .dismiss: dismissAppScreen()
+                    }
+                    if priorState == appScreenPolicy.state { sendAppScreenState(onRemote: link) }
+                default:
+                    closeRemoteSession(link)
+                    return
+                }
+            case .closed:
+                closeRemoteSession(link)
+                return
+            case .candidate, .pairingDisplayCleared:
+                closeRemoteSession(link)
+                return
+            }
+        }
+        refreshRemoteControl()
+    }
+
+    private func closeRemoteSession(_ link: LinkID) {
+        guard let remote = remoteSessions.removeValue(forKey: link) else {
+            remoteListener.close(link)
+            return
+        }
+        remote.authenticationDeadline?.cancel()
+        remote.session.close(link)
+        remoteListener.close(link)
+    }
+
+    private func closeRemoteSessions() {
+        for link in Array(remoteSessions.keys) { closeRemoteSession(link) }
+    }
+
+    private func broadcastAppScreenState() {
+        if let link = pairingLink, securePeerID != nil { sendAppScreenState(on: link) }
+        for link in remoteSessions.keys where remoteSessions[link]?.authenticated == true {
+            sendAppScreenState(onRemote: link)
+        }
+    }
+
+    private func sendAppScreenState(onRemote link: LinkID) {
+        guard let remote = remoteSessions[link], remote.authenticated else { return }
+        do { sendRemote(try remote.session.send(.appScreenState(appScreenState), on: link), on: link) }
+        catch { closeRemoteSession(link) }
+    }
+
+    private func sendThreshold(onRemote link: LinkID) {
+        guard let remote = remoteSessions[link], remote.authenticated else { return }
+        do { sendRemote(try remote.session.send(.threshold(signalThreshold.rawValue), on: link), on: link) }
+        catch { closeRemoteSession(link) }
+    }
+
     private func receiveSecureRecord(_ record: Data, on link: LinkID) {
         guard let session = pairingSession, pairingLink == link else {
             peripheral.closeSecureLink(link)
@@ -320,6 +489,7 @@ final class MacCoordinator: ObservableObject {
                 }
                 securePeerID = peerID
                 pairedPhoneFingerprint = Self.fingerprint(try? identityStore.pairedIdentity()?.publicKey)
+                refreshRemoteControl()
                 pairingStatus = "The phone authenticated. Waiting for a fresh verified presence message."
                 sendThreshold(on: link)
                 sendCountdownDuration(on: link)
@@ -540,7 +710,7 @@ final class MacCoordinator: ObservableObject {
                         details: "elapsed_seconds=\(started.duration(to: now).components.seconds)")
             if appScreenPolicy.activateAutomatically() {
                 appScreenActivationID = UUID()
-                updateAppScreenState(on: pairingLink)
+                updateAppScreenState()
             }
         }
     }
@@ -645,7 +815,7 @@ final class MacCoordinator: ObservableObject {
         updateAppScreenState()
     }
 
-    private func updateAppScreenState(on explicitLink: LinkID? = nil) {
+    private func updateAppScreenState() {
         let newState = appScreenPolicy.state
         guard appScreenState != newState else { return }
         appScreenState = newState
@@ -661,7 +831,7 @@ final class MacCoordinator: ObservableObject {
                 outstandingSequence = nil
             }
         }
-        if let link = explicitLink ?? pairingLink { sendAppScreenState(on: link) }
+        broadcastAppScreenState()
     }
 
     private func sendAppScreenState(on link: LinkID) {

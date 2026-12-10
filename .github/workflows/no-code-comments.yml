@@ -1,0 +1,25 @@
+name: no-code-comments
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  no-code-comments:
+    name: no-code-comments
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-comment-gate.txt
+      - run: python scripts/check_added_comments.py --self-check
+      - run: |
+          base=$(git merge-base "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")
+          python scripts/check_added_comments.py --base "$base" --include-working-tree
