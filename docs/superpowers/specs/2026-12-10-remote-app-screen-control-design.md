@@ -1,6 +1,6 @@
 # Remote App Screen Control over Tailscale
 
-**Status:** Design agreed in conversation on 2026-12-10; document review pending.
+**Status:** Approved in conversation on 2026-12-10.
 
 ## Goal
 

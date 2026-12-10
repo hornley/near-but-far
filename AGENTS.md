@@ -21,3 +21,5 @@ Near But Far pairs a Mac with an iPhone over Bluetooth. The macOS app uses Swift
 - Use the linked GitHub issue and the repository's `bug` or `enhancement` labels where they fit. GitHub operations go through `gh`.
 - No contribution guide, checked-in CI workflow, release automation, or deployment environment policy was found. Do not infer release or production procedures; ask before an action that depends on one.
 - Keep credentials and signing secrets out of source files and logs.
+
+**Do not write code comments or docstrings in source code, tests, scripts, configuration, or generated code. This includes inline, block, documentation, TODO, and FIXME comments.**
