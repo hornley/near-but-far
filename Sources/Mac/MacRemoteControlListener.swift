@@ -23,17 +23,20 @@ final class MacRemoteControlListener {
     private var enabled = false
     private var paired = false
     private var listenerGeneration: UInt64 = 0
+    private var failedEndpoint: String?
 
     func configure(enabled: Bool, paired: Bool) {
         self.enabled = enabled
         self.paired = paired
         guard enabled else {
+            failedEndpoint = nil
             pathTimer?.invalidate()
             pathTimer = nil
             stop(status: "Remote Control is off.")
             return
         }
         guard paired else {
+            failedEndpoint = nil
             pathTimer?.invalidate()
             pathTimer = nil
             stop(status: "Pair an iPhone to enable Remote Control.")
@@ -67,6 +70,7 @@ final class MacRemoteControlListener {
     }
 
     func stopForApplicationShutdown() {
+        failedEndpoint = nil
         pathTimer?.invalidate()
         pathTimer = nil
         stop(status: "Remote Control is unavailable while the app is stopped.")
@@ -75,11 +79,13 @@ final class MacRemoteControlListener {
     private func refreshAddress() {
         guard enabled else { return }
         guard paired else {
+            failedEndpoint = nil
             stop(status: "Pair an iPhone to enable Remote Control.")
             return
         }
         let candidates = Self.tailscaleIPv4Addresses()
         guard candidates.count == 1, let address = candidates.first else {
+            failedEndpoint = nil
             stop(status: candidates.isEmpty
                  ? "No Tailscale IPv4 address is available on a utun interface."
                  : "Multiple Tailscale IPv4 addresses are available; Remote Control is unavailable.")
@@ -87,14 +93,19 @@ final class MacRemoteControlListener {
         }
         let newEndpoint = "\(address):\(Self.port)"
         if endpoint == newEndpoint, listener != nil { return }
-        stop(status: "Tailscale address changed; restarting Remote Control.")
+        let endpointChanged = endpoint != newEndpoint && failedEndpoint != newEndpoint
+        if endpointChanged {
+            failedEndpoint = nil
+            stop(status: "Tailscale address changed; restarting Remote Control.")
+        }
         do {
             let parameters = NWParameters.tcp
             parameters.requiredLocalEndpoint = .hostPort(
                 host: NWEndpoint.Host.ipv4(IPv4Address(address)!),
                 port: NWEndpoint.Port(rawValue: Self.port)!
             )
-            let newListener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: Self.port)!)
+            let newListener = try NWListener(using: parameters)
+            failedEndpoint = nil
             let generation = listenerGeneration
             endpoint = newEndpoint
             newListener.newConnectionHandler = { [weak self, weak newListener] connection in
@@ -115,7 +126,14 @@ final class MacRemoteControlListener {
                           let newListener,
                           self.listenerGeneration == generation,
                           self.listener === newListener else { return }
-                    if case let .failed(error) = state {
+                    if case let .waiting(error) = state {
+                        let waitingStatus = "Waiting for the Tailscale network path: \(error.localizedDescription)"
+                        if self.status != waitingStatus {
+                            self.status = waitingStatus
+                            self.onStateChange?()
+                        }
+                    } else if case let .failed(error) = state {
+                        self.failedEndpoint = newEndpoint
                         self.stop(status: "Could not listen on \(newEndpoint): \(error.localizedDescription)")
                     } else if case .ready = state {
                         self.status = "Listening for the paired iPhone."
@@ -127,7 +145,9 @@ final class MacRemoteControlListener {
             newListener.start(queue: .main)
         } catch {
             endpoint = nil
+            failedEndpoint = newEndpoint
             status = "Could not start the Tailscale listener: \(error.localizedDescription)"
+            onStateChange?()
         }
     }
 
