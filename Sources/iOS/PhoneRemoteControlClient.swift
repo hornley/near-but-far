@@ -119,8 +119,13 @@ final class PhoneRemoteControlClient {
         catch { fail(link: link) }
     }
 
-    func sendLowPower(id: UInt32, target: LowPowerTarget) -> Bool {
+    var canSendLowPower: Bool {
         guard hasActiveRoute, let link, let session else { return false }
+        return session.peerCapabilities(on: link) & PeerCapability.lowPowerReceive != 0
+    }
+
+    func sendLowPower(id: UInt32, target: LowPowerTarget) -> Bool {
+        guard canSendLowPower, let link, let session else { return false }
         do {
             process(try session.send(.setLowPowerMode(requestID: id, target: target), on: link), link: link)
             return self.link == link

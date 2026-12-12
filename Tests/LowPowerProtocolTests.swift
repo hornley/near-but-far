@@ -51,6 +51,23 @@ final class LowPowerProtocolTests: XCTestCase {
         XCTAssertThrowsError(try phone.receive(record, from: phoneLink))
     }
 
+    func testPresenceAndScreenMessagesWorkWithLowPowerCapability() throws {
+        let (phone, mac, phoneLink, macLink) = try sessions(confirmPhone: true)
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink) & PeerCapability.lowPowerReceive, PeerCapability.lowPowerReceive)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink) & PeerCapability.lowPowerReceive, PeerCapability.lowPowerReceive)
+        for message in [PeerMessage.challenge(sequence: 3), .appScreenState(.active)] {
+            let record = try XCTUnwrap(try mac.send(message, on: macLink).outbound.first).bytes
+            XCTAssertTrue(try phone.receive(record, from: phoneLink).events.contains { if case let .received(value) = $0 { return value.message == message }; return false })
+        }
+        let acknowledgement = PeerMessage.acknowledgement(sequence: 3, rssi: -60)
+        let record = try XCTUnwrap(try phone.send(acknowledgement, on: phoneLink).outbound.first).bytes
+        XCTAssertTrue(try mac.receive(record, from: macLink).events.contains { if case let .received(value) = $0 { return value.message == acknowledgement }; return false })
+        phone.close(phoneLink)
+        mac.close(macLink)
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
+    }
+
     private func sessions(confirmPhone: Bool) throws -> (PeerSession, PeerSession, LinkID, LinkID) {
         let phoneKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 11, count: 32))
         let macKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 12, count: 32))

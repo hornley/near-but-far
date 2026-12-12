@@ -186,6 +186,10 @@ struct SessionEffects {
     }
 }
 
+enum PeerCapability {
+    static let lowPowerReceive: UInt32 = 1
+}
+
 @MainActor
 final class PeerSession {
     private enum Phase {
@@ -353,6 +357,11 @@ final class PeerSession {
     func send(_ message: PeerMessage, on link: LinkID) throws -> SessionEffects {
         guard let state = active, state.id == link, case .established = state.phase,
               Self.operationalMessage(message, isValidForSender: role) else { throw PeerSessionError.invalidState }
+        switch message {
+        case .setLowPowerMode, .lowPowerSnapshot:
+            guard state.peerCapabilities & PeerCapability.lowPowerReceive != 0 else { throw PeerSessionError.invalidState }
+        default: break
+        }
         do {
             let bytes = try seal(message, on: state)
             return SessionEffects(outbound: [OutboundRecord(link: link, bytes: bytes)], events: [])

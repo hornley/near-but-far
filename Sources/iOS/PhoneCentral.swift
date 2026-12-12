@@ -216,9 +216,10 @@ final class PhoneCentral: NSObject, ObservableObject, @preconcurrency CBCentralM
     var canSetLowPower: Bool {
         guard model.canSetLowPower else { return false }
         if model.sessionReady {
-            return bluetoothIsAvailable && activeLink != nil && session != nil && peripheral != nil && acknowledgementCharacteristic != nil
+            guard let link = activeLink, let session else { return false }
+            return bluetoothIsAvailable && session.peerCapabilities(on: link) & PeerCapability.lowPowerReceive != 0 && peripheral != nil && acknowledgementCharacteristic != nil
         }
-        return remoteClient?.hasActiveRoute == true
+        return remoteClient?.canSendLowPower == true
     }
 
     func setLowPower(_ target: LowPowerTarget) {

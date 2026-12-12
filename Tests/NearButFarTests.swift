@@ -435,7 +435,7 @@ final class NearButFarTests: XCTestCase {
         XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
         XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
         let authenticated = try mac.receive(third, from: macLink)
-        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), PeerCapability.lowPowerReceive)
         XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
         XCTAssertTrue(authenticated.events.contains {
             if case .ready = $0 { return true }
@@ -449,8 +449,8 @@ final class NearButFarTests: XCTestCase {
             return false
         })
 
-        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
-        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), PeerCapability.lowPowerReceive)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), PeerCapability.lowPowerReceive)
         XCTAssertEqual(phone.peerCapabilities(on: LinkID(rawValue: UUID())), 0)
         let appScreen = try XCTUnwrap(try mac.send(.appScreenState(.active), on: macLink).outbound.first).bytes
         let received = try phone.receive(appScreen, from: phoneLink)

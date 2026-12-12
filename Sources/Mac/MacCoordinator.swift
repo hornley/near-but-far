@@ -212,6 +212,8 @@ final class MacCoordinator: ObservableObject {
     private func refreshLowPower() { lowPowerController.refreshLowPower() }
     private func updateLowPowerObservation() { lowPowerController.updateLowPowerObservation() }
     private func setLowPower(_ target: LowPowerTarget, requestID: UInt32, on link: LinkID) {
+        let session = pairingLink == link ? pairingSession : remoteSessions[link]?.session
+        guard let session, session.peerCapabilities(on: link) & PeerCapability.lowPowerReceive != 0 else { return }
         lowPowerController.setLowPower(target, requestID: requestID, on: link)
     }
 
@@ -221,10 +223,12 @@ final class MacCoordinator: ObservableObject {
     }
 
     private func sendLowPower(_ snapshot: LowPowerSnapshot, on link: LinkID) {
-        if pairingLink == link, securePeerID != nil, let session = pairingSession {
+        if pairingLink == link, securePeerID != nil, let session = pairingSession,
+           session.peerCapabilities(on: link) & PeerCapability.lowPowerReceive != 0 {
             do { process(try session.send(.lowPowerSnapshot(snapshot), on: link), on: link) }
             catch { closePairingSession() }
-        } else if let remote = remoteSessions[link], remote.authenticated {
+        } else if let remote = remoteSessions[link], remote.authenticated,
+                  remote.session.peerCapabilities(on: link) & PeerCapability.lowPowerReceive != 0 {
             do { sendRemote(try remote.session.send(.lowPowerSnapshot(snapshot), on: link), on: link) }
             catch { closeRemoteSession(link) }
         }
