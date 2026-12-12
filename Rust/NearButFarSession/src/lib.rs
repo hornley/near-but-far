@@ -6,6 +6,21 @@ use std::{
 use x25519_dalek::{PublicKey, StaticSecret};
 
 const MAX: usize = 1024;
+const CAPABILITY_MARKER: &[u8; 5] = b"NBFC\x01";
+const KNOWN_CAPABILITIES: u32 = 0;
+
+fn capabilities(payload: &[u8], known: u32) -> u32 {
+    if payload.len() != 9 || &payload[..5] != CAPABILITY_MARKER {
+        return 0;
+    }
+    u32::from_be_bytes(payload[5..9].try_into().unwrap()) & known
+}
+
+fn capability_payload() -> [u8; 9] {
+    let mut payload = [0; 9];
+    payload[..5].copy_from_slice(CAPABILITY_MARKER);
+    payload
+}
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -66,6 +81,7 @@ struct Session {
     peer: Option<[u8; 32]>,
     hash: Option<[u8; 32]>,
     messages: u8,
+    peer_capabilities: u32,
 }
 
 unsafe fn bytes<'a>(v: NbfBytes, exact: Option<usize>, max: usize) -> Result<&'a [u8], i32> {
@@ -114,7 +130,8 @@ fn ffi_session(p: *mut NbfNoiseSession, f: impl FnOnce() -> i32) -> i32 {
 }
 fn poison(s: &mut Session) {
     s.noise = None;
-    s.closed = true
+    s.closed = true;
+    s.peer_capabilities = 0
 }
 fn state_failure(s: &mut Session) -> i32 {
     poison(s);
@@ -263,6 +280,7 @@ pub unsafe extern "C" fn nbf_session_new(
                 peer: None,
                 hash: None,
                 messages: 0,
+                peer_capabilities: 0,
             },
         }));
         OK
@@ -366,11 +384,17 @@ pub unsafe extern "C" fn nbf_session_receive(
             Some(Noise::Handshake(h)) => h,
             _ => return state_failure(s),
         };
-        if hs.read_message(data, &mut plaintext).is_err() {
-            poison(s);
-            return AUTH;
-        }
+        let plaintext_len = match hs.read_message(data, &mut plaintext) {
+            Ok(n) => n,
+            Err(_) => {
+                poison(s);
+                return AUTH;
+            }
+        };
         s.messages += 1;
+        if (s.role == 1 && s.messages == 2) || (s.role == 2 && s.messages == 3) {
+            s.peer_capabilities = capabilities(&plaintext[..plaintext_len], KNOWN_CAPABILITIES);
+        }
         // The initiator learns the responder key in message 2 and must pin it before revealing its static key in message 3.
         if s.role == 1
             && s.messages == 2
@@ -382,7 +406,7 @@ pub unsafe extern "C" fn nbf_session_receive(
         }
         let done = hs.is_handshake_finished();
         if !done {
-            let n = match hs.write_message(&[], out) {
+            let n = match hs.write_message(&capability_payload(), out) {
                 Ok(n) => n,
                 Err(_) => {
                     poison(s);
@@ -407,6 +431,25 @@ pub unsafe extern "C" fn nbf_session_receive(
         } else {
             *finished = 0
         }
+        OK
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nbf_session_capabilities(p: *mut NbfNoiseSession, out: *mut u32) -> i32 {
+    ffi_session(p, || {
+        if out.is_null() {
+            return INVALID;
+        }
+        *out = 0;
+        let s = match session(p) {
+            Ok(v) => v,
+            Err(e) => return e,
+        };
+        if s.closed || s.peer.is_none() {
+            return STATE;
+        }
+        *out = s.peer_capabilities;
         OK
     })
 }
@@ -544,6 +587,7 @@ pub unsafe extern "C" fn nbf_session_close(p: *mut NbfNoiseSession) -> i32 {
         };
         s.closed = true;
         s.noise = None;
+        s.peer_capabilities = 0;
         OK
     })
 }
@@ -732,6 +776,146 @@ mod tests {
             }
             free(phone);
             free(mac);
+        }
+    }
+
+    #[test]
+    fn capability_payload_validation() {
+        let mut valid = capability_payload();
+        valid[8] = 0b101;
+        assert_eq!(capabilities(&valid, 0b011), 1);
+        assert_eq!(capabilities(&valid, KNOWN_CAPABILITIES), 0);
+        assert_eq!(capabilities(&[], u32::MAX), 0);
+        assert_eq!(capabilities(&valid[..8], u32::MAX), 0);
+        valid[4] = 2;
+        assert_eq!(capabilities(&valid, u32::MAX), 0);
+        valid[4] = 1;
+        valid[0] ^= 1;
+        assert_eq!(capabilities(&valid, u32::MAX), 0);
+    }
+
+    #[test]
+    fn legacy_interoperability_and_authenticated_capabilities() {
+        for mode in [1, 2] {
+            for new_role in [1, 2] {
+                for tamper in [false, true] {
+                    let phone_sk = [1; 32];
+                    let mac_sk = [2; 32];
+                    let phone_pk = public(&phone_sk);
+                    let mac_pk = public(&mac_sk);
+                    let psk = [7; 32];
+                    let offer = [8; 16];
+                    let secret = if mode == 1 { &psk[..] } else { &[] };
+                    let offer_bytes = if mode == 1 { &offer[..] } else { &[] };
+                    let remote = if new_role == 1 {
+                        &mac_pk[..]
+                    } else if mode == 1 {
+                        &[]
+                    } else {
+                        &phone_pk[..]
+                    };
+                    let (local_sk, local_pk) = if new_role == 1 {
+                        (&phone_sk, &phone_pk)
+                    } else {
+                        (&mac_sk, &mac_pk)
+                    };
+                    let new = make(
+                        new_role,
+                        mode,
+                        local_sk,
+                        local_pk,
+                        remote,
+                        secret,
+                        offer_bytes,
+                    );
+                    let mut caps = 99;
+                    assert_eq!(unsafe { nbf_session_capabilities(new, &mut caps) }, STATE);
+                    assert_eq!(caps, 0);
+                    let mut prologue = if mode == 1 {
+                        b"NBFPAIR1".to_vec()
+                    } else {
+                        b"NBFRECN1".to_vec()
+                    };
+                    if mode == 1 {
+                        prologue.extend_from_slice(&offer);
+                        prologue.extend_from_slice(&mac_pk);
+                    } else {
+                        prologue.extend_from_slice(&mac_pk);
+                        prologue.extend_from_slice(&phone_pk);
+                    }
+                    let name = if mode == 1 {
+                        "Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s"
+                    } else {
+                        "Noise_XX_25519_ChaChaPoly_BLAKE2s"
+                    };
+                    let legacy_sk = if new_role == 1 { &mac_sk } else { &phone_sk };
+                    let mut builder = Builder::new(name.parse().unwrap())
+                        .local_private_key(legacy_sk)
+                        .unwrap()
+                        .prologue(&prologue)
+                        .unwrap();
+                    if mode == 1 {
+                        builder = builder.psk(3, &psk).unwrap();
+                    }
+                    let mut legacy = if new_role == 1 {
+                        builder.build_responder().unwrap()
+                    } else {
+                        builder.build_initiator().unwrap()
+                    };
+                    let first = start(new);
+                    let mut buffer = [0; MAX];
+                    let mut plain = [0; MAX];
+                    let result = if new_role == 1 {
+                        assert_eq!(legacy.read_message(&first, &mut plain).unwrap(), 0);
+                        let n = legacy.write_message(&[], &mut buffer).unwrap();
+                        if tamper {
+                            buffer[n - 1] ^= 1;
+                        }
+                        let (status, third, done, _, _) = receive(new, &buffer[..n]);
+                        if !tamper {
+                            assert_eq!(done, 1);
+                            let n = legacy.read_message(&third, &mut plain).unwrap();
+                            assert_eq!(&plain[..n], &capability_payload());
+                        }
+                        status
+                    } else {
+                        let n = legacy.write_message(&[], &mut buffer).unwrap();
+                        let (status, second, _, _, _) = receive(new, &buffer[..n]);
+                        assert_eq!(status, OK);
+                        let n = legacy.read_message(&second, &mut plain).unwrap();
+                        assert_eq!(&plain[..n], &capability_payload());
+                        let n = legacy.write_message(&[], &mut buffer).unwrap();
+                        if tamper {
+                            buffer[n - 1] ^= 1;
+                        }
+                        receive(new, &buffer[..n]).0
+                    };
+                    assert_eq!(result, if tamper { AUTH } else { OK });
+                    caps = 99;
+                    assert_eq!(
+                        unsafe { nbf_session_capabilities(new, &mut caps) },
+                        if tamper { STATE } else { OK }
+                    );
+                    assert_eq!(caps, 0);
+                    if !tamper {
+                        let mut transport = legacy.into_transport_mode().unwrap();
+                        let encrypted = seal(new, b"new to legacy");
+                        let n = transport.read_message(&encrypted, &mut plain).unwrap();
+                        assert_eq!(&plain[..n], b"new to legacy");
+                        let n = transport.write_message(b"legacy to new", &mut buffer).unwrap();
+                        let (status, message) = open(new, &buffer[..n]);
+                        assert_eq!(status, OK);
+                        assert_eq!(message, b"legacy to new");
+                    }
+                    unsafe {
+                        nbf_session_close(new);
+                    }
+                    caps = 99;
+                    assert_eq!(unsafe { nbf_session_capabilities(new, &mut caps) }, STATE);
+                    assert_eq!(caps, 0);
+                    free(new);
+                }
+            }
         }
     }
 

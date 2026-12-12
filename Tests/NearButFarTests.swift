@@ -424,11 +424,19 @@ final class NearButFarTests: XCTestCase {
         let phoneLink = LinkID(rawValue: UUID())
         let macLink = LinkID(rawValue: UUID())
 
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
         _ = try mac.start(on: macLink)
         let first = try XCTUnwrap(try phone.start(on: phoneLink).outbound.first).bytes
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
         let second = try XCTUnwrap(try mac.receive(first, from: macLink).outbound.first).bytes
         let third = try XCTUnwrap(try phone.receive(second, from: phoneLink).outbound.first).bytes
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
         let authenticated = try mac.receive(third, from: macLink)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
         XCTAssertTrue(authenticated.events.contains {
             if case .ready = $0 { return true }
             return false
@@ -441,12 +449,23 @@ final class NearButFarTests: XCTestCase {
             return false
         })
 
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
+        XCTAssertEqual(phone.peerCapabilities(on: LinkID(rawValue: UUID())), 0)
         let appScreen = try XCTUnwrap(try mac.send(.appScreenState(.active), on: macLink).outbound.first).bytes
         let received = try phone.receive(appScreen, from: phoneLink)
         XCTAssertTrue(received.events.contains {
             if case let .received(message) = $0 { return message.message == .appScreenState(.active) }
             return false
         })
+        phone.close(phoneLink)
+        mac.close(macLink)
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
+        let replacementLink = LinkID(rawValue: UUID())
+        _ = try phone.start(on: replacementLink)
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
+        XCTAssertEqual(phone.peerCapabilities(on: replacementLink), 0)
     }
 
     @MainActor
