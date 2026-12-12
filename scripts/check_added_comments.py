@@ -3,6 +3,7 @@ import ast
 import json
 import os
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -128,6 +129,54 @@ def tree_sitter_comment_lines(text, language):
             found.extend(range(node.start_position().row + 1, node.end_position().row + 2))
         stack.extend(node.child(index) for index in range(node.child_count()))
     return found
+
+
+def c_family_comments(text, language):
+    mode = {"c": "c", "objc": "objective-c++"}[language]
+    result = subprocess.run(
+        ["clang", "-cc1", "-x", mode, "-dump-raw-tokens", "-"],
+        input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+    )
+    if result.returncode or result.stdout:
+        raise ValueError("clang raw lexer failed")
+    output = result.stderr.decode("utf-8")
+    token_end = re.compile(r"\t(?: \[.*?\]\t)?\t?Loc=<<stdin>:(\d+):(\d+)>\n", re.DOTALL)
+    source = text.encode("utf-8")
+    starts = [0] + [i + 1 for i, byte in enumerate(source) if byte == 10]
+    tokens = []
+    cursor = 0
+    for match in token_end.finditer(output):
+        token = output[cursor:match.start()]
+        kind, separator, spelling = token.partition(" '")
+        if separator and kind.endswith("string_literal"):
+            raw_start = re.match(r'(?:u8|u|U|L)?R"([^ ()\\\t\r\n]{0,16})\(', spelling)
+            if raw_start:
+                terminator = ")" + raw_start.group(1) + '"'
+                end = spelling.find(terminator, raw_start.end())
+                if end < 0 or spelling[:end + len(terminator)] + "'" != spelling:
+                    continue
+        if token.startswith("comment '/*") and not token.endswith("*/'"):
+            continue
+        if not separator or not spelling.endswith("'") or not re.fullmatch(r"[a-z_][a-z_0-9]*", kind):
+            raise ValueError("unrecognized clang raw token output")
+        line, column = map(int, match.groups())
+        if line < 1 or line > len(starts) or column < 1:
+            raise ValueError("invalid clang raw token location")
+        tokens.append((kind, starts[line - 1] + column - 1))
+        cursor = match.end()
+    if cursor != len(output) or (source and not tokens):
+        raise ValueError("incomplete clang raw token output")
+    comments = []
+    for index, (kind, start) in enumerate(tokens):
+        end = tokens[index + 1][1] if index + 1 < len(tokens) else len(source)
+        if start > end or end > len(source):
+            raise ValueError("invalid clang raw token range")
+        spelling = source[start:end]
+        if kind == "unknown" and re.sub(rb"\\[ \t\v\f]*\r?\n", b"", spelling).strip():
+            raise ValueError("unrecognized or unterminated C-family token")
+        if kind == "comment":
+            comments.append((source[:start].count(b"\n") + 1, spelling.decode("utf-8")))
+    return comments
 
 
 def python_comment_lines(text):
@@ -331,6 +380,8 @@ def is_known_binary(path, content):
 
 def comment_lines(path, text):
     language = supported_language(path)
+    if language in {"c", "objc"}:
+        return [line for start, comment in c_family_comments(text, language) for line in range(start, start + comment.count("\n") + 1)]
     if language == "python":
         return python_comment_lines(text)
     if language == "gitignore":
@@ -378,6 +429,8 @@ def comment_lines(path, text):
 
 def comment_contents(path, text):
     language = supported_language(path)
+    if language in {"c", "objc"}:
+        return [comment for _, comment in c_family_comments(text, language)]
     if language == "modulemap":
         return delimited_comment_contents(text)
     if language == "openstep":
@@ -469,6 +522,50 @@ def self_check():
         "sample.m": ('int value = 1;\n', 'int value = 1;\n// forbidden\n'),
         "sample.mm": ('int value = 1;\n', 'int value = 1;\n/* forbidden */\n'),
     }
+    continued = '#define VALUE first \\  \n second\nint identi\\\nfier = 1;\nconst char *value = "some\\\n text";\n'
+    for name in ("sample.c", "sample.h", "sample.m", "sample.mm"):
+        if comment_lines(name, continued):
+            raise AssertionError(f"{name}: continued code detected as a comment")
+        with_comments = continued + '#if 0\nint hidden = 1; \\\n // hidden\n#endif\n/* block\n comment */\n'
+        if comment_lines(name, with_comments) != [9, 11, 12]:
+            raise AssertionError(f"{name}: comments after continuations have incorrect physical lines: {comment_lines(name, with_comments)}")
+        for invalid in ('int value; /* unterminated', 'int value = `;'):
+            try:
+                comment_lines(name, invalid)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"{name}: invalid raw token was accepted")
+    for prefix in ("", "u8", "u", "U", "L"):
+        for raw in (False, True):
+            if raw:
+                literal = prefix + 'R"tag(text\t [fake]\tLoc=<<stdin>:1:1>\ncomment \'/* fake */\'\t\tLoc=<<stdin>:1:1>\nmore)tag"'
+            else:
+                literal = prefix + '"text // fake /* fake */"'
+            source = 'auto value = ' + literal + ';\n'
+            expected = source.count("\n") + 1
+            if comment_lines("sample.mm", source):
+                raise AssertionError(f"{prefix} raw={raw}: string detected as a comment")
+            if comment_lines("sample.mm", source + '// forbidden\n') != [expected]:
+                raise AssertionError(f"{prefix} raw={raw}: comment after string was missed")
+        character = "auto value = " + prefix + "'x';\n// forbidden\n"
+        if comment_lines("sample.mm", character) != [2]:
+            raise AssertionError(f"{prefix}: comment after character was missed")
+    fake_block = '/* text\t [fake]\tLoc=<<stdin>:1:1>\n more */\n'
+    if comment_lines("sample.mm", fake_block) != [1, 2]:
+        raise AssertionError("block comment with location text was missed")
+    from unittest.mock import patch
+    for malformed in (b"garbage", b"raw_identifier 'int'\t\tLoc=<<stdin>:99:1>\n", b"raw_identifier 'int'"):
+        with patch("subprocess.run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = b""
+            run.return_value.stderr = malformed
+            try:
+                c_family_comments("int", "c")
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("malformed raw lexer output was accepted")
     python_docstrings = {
         "module": '"""forbidden"""\nvalue = 1\n',
         "class": 'class Example:\n    """forbidden"""\n',
@@ -525,6 +622,8 @@ def self_check():
         subprocess.run(["git", "init", "-q", str(source)], check=True)
         subprocess.run(["git", "-C", str(source), "config", "user.email", "check@example.test"], check=True)
         subprocess.run(["git", "-C", str(source), "config", "user.name", "Comment Gate"], check=True)
+        header = 'enum Status\n#ifdef __cplusplus\n  : int\n#endif\n { Value = 0 };\n#if 0\nconst char *url = "https://example.test/a//b";\n#endif\n'
+        (source / "conditional.h").write_text(header)
         (source / "before.swift").write_text('// baseline comment\nlet value = "ok"\n')
         (source / "changed.swift").write_text('let value = "before"\n')
         (source / "inline.swift").write_text('let value = 1 // keep\n')
@@ -532,7 +631,7 @@ def self_check():
         (source / "inline.modulemap").write_text('framework module Example {\n  header "A.h" /* keep */\n}\n')
         (source / "docstrings.py").write_text('"""module keep"""\nclass Example:\n    """class keep"""\n    def run(self):\n        """function keep"""\n        return 1\n')
         (source / "block.modulemap").write_text('framework module Existing {\n  /* existing\n     text */\n}\n')
-        subprocess.run(["git", "-C", str(source), "add", "before.swift", "changed.swift", "inline.swift", "inline.pbxproj", "inline.modulemap", "docstrings.py", "block.modulemap"], check=True)
+        subprocess.run(["git", "-C", str(source), "add", "before.swift", "changed.swift", "inline.swift", "inline.pbxproj", "inline.modulemap", "docstrings.py", "block.modulemap", "conditional.h"], check=True)
         subprocess.run(["git", "-C", str(source), "commit", "-qm", "base"], check=True)
         base = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
         (source / "before.swift").rename(source / "renamed.swift")
@@ -547,6 +646,8 @@ def self_check():
         (source / "inline.modulemap").write_text('framework module Example {\n  header "B.h" /* keep */\n}\n')
         (source / "docstrings.py").write_text('"""module keep"""\nclass Example:\n    """class keep"""\n    def run(self):\n        """function keep"""\n        return 2\n')
         (source / "block.modulemap").write_text('framework module Existing {\n  /* existing\n     inserted text */\n}\n')
+        (source / "conditional.h").write_text(header.replace("#endif\n {", "#endif\n {").replace("#endif\n", "// forbidden\n#endif\n", 1))
+        (source / "broken.h").write_text("int value; /* unterminated")
         (source / "malformed.json").write_text('{"value": 1 // invalid}\n')
         (source / "new.tsx").write_text('const value = 1;\n')
         (source / "unknown.lua").write_text('-- unsupported\n')
@@ -569,6 +670,10 @@ def self_check():
             if files["renamed.swift"][0] != "before.swift":
                 raise AssertionError("local modification overwrote the renamed base path")
             findings = check(base, True)
+            if not any("conditional.h:4: added comment" in finding for finding in findings):
+                raise AssertionError("conditional C++ header comment was not rejected")
+            if not any("broken.h: unable to parse supported syntax" in finding for finding in findings):
+                raise AssertionError("unterminated C-family comment was not rejected")
             if not any("GeneratedOutput.rs" in finding for finding in findings):
                 raise AssertionError("generated code comment was not rejected")
             if not any("changed.swift:2" in finding for finding in findings):

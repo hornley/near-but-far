@@ -171,6 +171,7 @@ final class PeerSession {
         var peerID: UUID?
         var peerKey: PeerPublicKey?
         var sessionID: Data?
+        var peerCapabilities: UInt32 = 0
         var candidateID: CandidateID?
     }
 
@@ -305,6 +306,11 @@ final class PeerSession {
                               events: [.pairingDisplayCleared])
     }
 
+    func peerCapabilities(on link: LinkID) -> UInt32 {
+        guard let state = active, state.id == link, case .established = state.phase else { return 0 }
+        return state.peerCapabilities
+    }
+
     func send(_ message: PeerMessage, on link: LinkID) throws -> SessionEffects {
         guard let state = active, state.id == link, case .established = state.phase,
               Self.operationalMessage(message, isValidForSender: role) else { throw PeerSessionError.invalidState }
@@ -340,6 +346,7 @@ final class PeerSession {
         var next = state
         next.peerKey = peerKey
         next.sessionID = hash
+        next.peerCapabilities = try state.bridge.peerCapabilities()
         switch (role, state.intent) {
         case (.phone, .enrollPhone):
             next.phase = .awaitingMacApproval

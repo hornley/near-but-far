@@ -75,6 +75,8 @@ int32_t nbf_session_receive(struct NbfNoiseSession *p,
                             struct NbfOutput peer,
                             struct NbfOutput hash);
 
+int32_t nbf_session_capabilities(struct NbfNoiseSession *p, uint32_t *out);
+
 int32_t nbf_session_peer(struct NbfNoiseSession *p, struct NbfOutput peer, struct NbfOutput hash);
 
 int32_t nbf_session_seal(struct NbfNoiseSession *p, struct NbfBytes i, struct NbfOutput o);
