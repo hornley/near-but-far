@@ -4,12 +4,17 @@ import UIKit
 @main
 struct NearButFarPhoneApp: App {
     @StateObject private var central = PhoneCentral()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             PhoneContentView()
                 .environmentObject(central)
                 .environmentObject(central.model)
+                .onChange(of: scenePhase) { _, phase in
+                    central.setAppForegrounded(phase == .active)
+                }
+                .onAppear { central.setAppForegrounded(scenePhase == .active) }
         }
     }
 }
@@ -20,6 +25,8 @@ private struct PhoneContentView: View {
     @State private var showsActivityScreen = false
     @State private var showsStatusDetails = false
     @State private var showsPairing = false
+    @State private var remoteAddress = ""
+    @State private var remotePort = "52743"
     @ScaledMetric(relativeTo: .largeTitle) private var statusTitlePointSize = 60.0
 
     var body: some View {
@@ -35,6 +42,14 @@ private struct PhoneContentView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .onAppear {
+            remoteAddress = central.macAddress
+            remotePort = central.macPort
+            updateRemoteSurfaceVisibility()
+        }
+        .onChange(of: showsActivityScreen) { _, _ in updateRemoteSurfaceVisibility() }
+        .onChange(of: showsStatusDetails) { _, _ in updateRemoteSurfaceVisibility() }
+        .onChange(of: showsPairing) { _, _ in updateRemoteSurfaceVisibility() }
         .sheet(isPresented: $showsPairing, onDismiss: central.cancelPairing) {
             PairingScannerView(state: pairingPresentationState,
                                onPayload: central.acceptScannedPayload,
@@ -168,6 +183,8 @@ private struct PhoneContentView: View {
             statusRow("Phone presence", value: statusDetailsTitle)
             Divider().overlay(.white.opacity(0.16))
             statusRow("Signal", value: signalSummary)
+            Divider().overlay(.white.opacity(0.16))
+            endpointEditor
             if let countdownSeconds {
                 Divider().overlay(.white.opacity(0.16))
                 statusRow("Time remaining", value: formatDuration(countdownSeconds))
@@ -183,6 +200,34 @@ private struct PhoneContentView: View {
             Divider().overlay(.white.opacity(0.16))
             statusRow("App screen", value: appScreenTitle)
         }
+    }
+
+    private var endpointEditor: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Mac Tailscale endpoint")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                TextField("IPv4 address", text: $remoteAddress)
+                    .keyboardType(.decimalPad)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Mac Tailscale IPv4 address")
+                TextField("Port", text: $remotePort)
+                    .keyboardType(.numberPad)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 88)
+                    .accessibilityLabel("Mac Tailscale port")
+            }
+            Button("Save endpoint") {
+                central.saveRemoteEndpoint(address: remoteAddress, port: remotePort)
+            }
+            .font(.caption.weight(.semibold))
+            .frame(minHeight: 36)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 8)
     }
 
     private var pairingRow: some View {
@@ -244,6 +289,7 @@ private struct PhoneContentView: View {
         case .active: "Unlock"
         case .inactive: "Lock now"
         case .unavailable: "App screen unavailable"
+        case .authenticationFailed: "Paired Mac could not be authenticated"
         }
     }
 
@@ -251,7 +297,7 @@ private struct PhoneContentView: View {
         guard central.canSendAppScreenCommand else { return .clear }
         switch model.appScreenDisplayState {
         case .active: return Color(red: 0.96, green: 0.96, blue: 0.97)
-        case .inactive, .unavailable: return .clear
+        case .inactive, .unavailable, .authenticationFailed: return .clear
         }
     }
 
@@ -270,6 +316,7 @@ private struct PhoneContentView: View {
         case .active: "lock"
         case .inactive: "lock.open"
         case .unavailable: "lock.slash"
+        case .authenticationFailed: "lock.slash"
         }
     }
 
@@ -278,6 +325,7 @@ private struct PhoneContentView: View {
         case .active: "Dismiss the app-owned Mac screen. This does not unlock macOS."
         case .inactive: "Show the app-owned Mac screen. This does not lock macOS."
         case .unavailable: "Connect to the paired Mac to control its app screen."
+        case .authenticationFailed: "Paired Mac could not be authenticated. App screen controls are unavailable."
         }
     }
 
@@ -287,6 +335,7 @@ private struct PhoneContentView: View {
         case .active: central.dismissAppScreen()
         case .inactive: central.activateAppScreen()
         case .unavailable: break
+        case .authenticationFailed: break
         }
     }
 
@@ -336,7 +385,7 @@ private struct PhoneContentView: View {
         case .scanning: central.bluetoothIsAvailable ? "Scanning for Mac" : "Bluetooth unavailable"
         case .connecting: central.bluetoothIsAvailable ? "Connecting to Mac" : "Bluetooth unavailable"
         case .waitingForMacApproval: central.bluetoothIsAvailable ? "Waiting for Mac approval" : "Bluetooth unavailable"
-        case .paired: model.sessionReady ? "Paired" : "Reconnecting"
+        case .paired: model.sessionReady || model.remoteSessionReady ? "Paired" : "Reconnecting"
         case .expired: "Pairing expired"
         case .qrMismatch: "QR identity mismatch"
         case .untrustedMac: "Mac identity mismatch"
@@ -361,13 +410,14 @@ private struct PhoneContentView: View {
         switch model.appScreenDisplayState {
         case .active: "Active"
         case .inactive: "Inactive"
+        case .authenticationFailed: "Paired Mac could not be authenticated"
         case .unavailable: "Unavailable"
         }
     }
 
     private var signalSummary: String {
-        let reading = model.lastRSSI.map { "\($0) dBm" } ?? "— dBm"
-        let signal = model.sessionReady ? reading : (model.lastRSSI.map { "Last \($0) dBm" } ?? reading)
+        if central.usesRemoteControlRoute { return "Tailscale" }
+        let signal = model.sessionReady ? (model.lastRSSI.map { "\($0) dBm" } ?? "— dBm") : "— dBm"
         if model.hasReceivedThresholdForSession, let threshold = model.signalThreshold {
             return "\(signal) · threshold \(threshold.rawValue) dBm"
         }
@@ -381,12 +431,15 @@ private struct PhoneContentView: View {
     }
 
     private var homeSignalReading: String {
-        model.lastRSSI.map { "\($0) dBm" } ?? "— dBm"
+        if central.usesRemoteControlRoute { return "Tailscale" }
+        guard model.sessionReady else { return "— dBm" }
+        return model.lastRSSI.map { "\($0) dBm" } ?? "— dBm"
     }
 
     private var signalSummaryAccessibility: String {
-        let reading = model.lastRSSI.map { "\($0) dBm" } ?? "unavailable"
-        let signal = model.sessionReady ? "Latest signal, \(reading)" : "Last signal, \(reading)"
+        if central.usesRemoteControlRoute { return "Control route, Tailscale." }
+        let reading = model.sessionReady ? (model.lastRSSI.map { "\($0) dBm" } ?? "unavailable") : "unavailable"
+        let signal = "Current signal, \(reading)"
         if model.hasReceivedThresholdForSession, let threshold = model.signalThreshold {
             return "\(signal). Current authenticated Mac signal threshold, \(threshold.rawValue) dBm. Read only."
         }
@@ -409,6 +462,10 @@ private struct PhoneContentView: View {
 
     private func formatDuration(_ seconds: Int) -> String {
         String(format: "%02d:%02d", seconds / 60, seconds % 60)
+    }
+
+    private func updateRemoteSurfaceVisibility() {
+        central.setStatusScreenVisible(!showsActivityScreen && !showsPairing)
     }
 
     private var screenBackground: Color {

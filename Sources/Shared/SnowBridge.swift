@@ -97,6 +97,13 @@ final class SnowBridge {
                                    sessionID: finished == 0 ? nil : Data(sessionID))
     }
 
+    func peerCapabilities() throws -> UInt32 {
+        let handle = try requireHandle()
+        var capabilities: UInt32 = 0
+        try Self.check(nbf_session_capabilities(handle, &capabilities))
+        return capabilities
+    }
+
     func seal(_ plaintext: Data) throws -> Data { try crypt(plaintext, sealing: true) }
     func open(_ ciphertext: Data) throws -> Data { try crypt(ciphertext, sealing: false) }
 

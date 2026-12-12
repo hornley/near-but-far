@@ -66,6 +66,53 @@ struct OutboundRecord {
     let bytes: Data
 }
 
+struct TCPRecordFramer {
+    private var header: [UInt8] = []
+    private var body = Data()
+    private var expectedBodySize: Int?
+    private(set) var failed = false
+
+    mutating func append(_ bytes: Data) throws -> [Data] {
+        guard !failed else { throw PeerSessionError.malformedRecord }
+        var records: [Data] = []
+        for byte in bytes {
+            if expectedBodySize == nil {
+                header.append(byte)
+                if header.count == 4 {
+                    let size = (Int(header[0]) << 24) | (Int(header[1]) << 16) | (Int(header[2]) << 8) | Int(header[3])
+                    guard (1...BLEProtocol.maximumRecordSize).contains(size) else {
+                        failed = true
+                        header.removeAll(keepingCapacity: false)
+                        throw PeerSessionError.malformedRecord
+                    }
+                    expectedBodySize = size
+                    body = Data()
+                    body.reserveCapacity(size)
+                    header.removeAll(keepingCapacity: true)
+                }
+            } else {
+                body.append(byte)
+                if body.count == expectedBodySize {
+                    records.append(body)
+                    body = Data()
+                    expectedBodySize = nil
+                }
+            }
+        }
+        return records
+    }
+
+    static func frame(_ record: Data) throws -> Data {
+        guard (1...BLEProtocol.maximumRecordSize).contains(record.count) else {
+            throw PeerSessionError.malformedRecord
+        }
+        let size = UInt32(record.count)
+        var framed = Data([UInt8((size >> 24) & 0xff), UInt8((size >> 16) & 0xff), UInt8((size >> 8) & 0xff), UInt8(size & 0xff)])
+        framed.append(record)
+        return framed
+    }
+}
+
 enum PeerSessionEvent {
     case candidate(CandidateID, peerStaticKey: Data)
     case ready(peerID: UUID, sessionID: Data)
@@ -124,6 +171,7 @@ final class PeerSession {
         var peerID: UUID?
         var peerKey: PeerPublicKey?
         var sessionID: Data?
+        var peerCapabilities: UInt32 = 0
         var candidateID: CandidateID?
     }
 
@@ -258,6 +306,11 @@ final class PeerSession {
                               events: [.pairingDisplayCleared])
     }
 
+    func peerCapabilities(on link: LinkID) -> UInt32 {
+        guard let state = active, state.id == link, case .established = state.phase else { return 0 }
+        return state.peerCapabilities
+    }
+
     func send(_ message: PeerMessage, on link: LinkID) throws -> SessionEffects {
         guard let state = active, state.id == link, case .established = state.phase,
               Self.operationalMessage(message, isValidForSender: role) else { throw PeerSessionError.invalidState }
@@ -293,6 +346,7 @@ final class PeerSession {
         var next = state
         next.peerKey = peerKey
         next.sessionID = hash
+        next.peerCapabilities = try state.bridge.peerCapabilities()
         switch (role, state.intent) {
         case (.phone, .enrollPhone):
             next.phase = .awaitingMacApproval

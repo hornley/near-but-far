@@ -92,6 +92,46 @@ final class NearButFarTests: XCTestCase {
         XCTAssertNil(BLEProtocol.decodeAcknowledgement(Data([0, 1])))
     }
 
+    func testTCPRecordFramerReassemblesPartialHeaderAndBody() throws {
+        let record = Data([1, 2, 3, 4, 5])
+        let framed = try TCPRecordFramer.frame(record)
+        var framer = TCPRecordFramer()
+
+        XCTAssertEqual(try framer.append(framed.prefix(2)), [])
+        XCTAssertEqual(try framer.append(framed.dropFirst(2).prefix(3)), [])
+        XCTAssertEqual(try framer.append(framed.suffix(from: 5)), [record])
+    }
+
+    func testTCPRecordFramerEmitsCoalescedRecordsInOrder() throws {
+        let first = Data([1, 2])
+        let second = Data([3, 4, 5])
+        var combined = try TCPRecordFramer.frame(first)
+        combined.append(try TCPRecordFramer.frame(second))
+        var framer = TCPRecordFramer()
+
+        XCTAssertEqual(try framer.append(combined), [first, second])
+    }
+
+    func testTCPRecordFramerRejectsZeroAndOversizedRecords() throws {
+        var zeroFramer = TCPRecordFramer()
+        XCTAssertThrowsError(try zeroFramer.append(Data([0, 0, 0, 0])))
+        XCTAssertThrowsError(try zeroFramer.append(Data([0, 0, 0, 1])))
+
+        var oversizedFramer = TCPRecordFramer()
+        let oversized = UInt32(BLEProtocol.maximumRecordSize + 1)
+        XCTAssertThrowsError(try oversizedFramer.append(Data([
+            UInt8((oversized >> 24) & 0xff), UInt8((oversized >> 16) & 0xff),
+            UInt8((oversized >> 8) & 0xff), UInt8(oversized & 0xff)
+        ])))
+    }
+
+    func testTCPRecordFramerAllowsMaximumRecordSize() throws {
+        let record = Data(repeating: 7, count: BLEProtocol.maximumRecordSize)
+        var framer = TCPRecordFramer()
+
+        XCTAssertEqual(try framer.append(TCPRecordFramer.frame(record)), [record])
+    }
+
     func testPresenceTimerStartsOnlyAfterFirstAcknowledgement() {
         var tracker = PresenceTracker()
         let now = ContinuousClock.now
@@ -367,6 +407,65 @@ final class NearButFarTests: XCTestCase {
             return false
         })
         XCTAssertThrowsError(try phone.send(.appScreenState(.inactive), on: phoneLink))
+    }
+
+    @MainActor
+    func testReconnectReceivesAppScreenStateAfterMacThresholdConfirmation() throws {
+        let phoneKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 3, count: 32))
+        let macKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 4, count: 32))
+        let phoneID = UUID()
+        let macID = UUID()
+        let phoneIdentity = try LocalIdentity(id: phoneID, publicKey: PeerPublicKey(validating: phoneKey.publicKey.rawRepresentation), privateKey: phoneKey.rawRepresentation)
+        let macIdentity = try LocalIdentity(id: macID, publicKey: PeerPublicKey(validating: macKey.publicKey.rawRepresentation), privateKey: macKey.rawRepresentation)
+        let phoneStore = TestPeerIdentityStore(local: phoneIdentity, paired: PairedIdentity(id: macID, publicKey: macIdentity.publicKey))
+        let macStore = TestPeerIdentityStore(local: macIdentity, paired: PairedIdentity(id: phoneID, publicKey: phoneIdentity.publicKey))
+        let phone = PeerSession(role: .phone, store: phoneStore, intent: .reconnect)
+        let mac = PeerSession(role: .mac, store: macStore, intent: .reconnect)
+        let phoneLink = LinkID(rawValue: UUID())
+        let macLink = LinkID(rawValue: UUID())
+
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
+        _ = try mac.start(on: macLink)
+        let first = try XCTUnwrap(try phone.start(on: phoneLink).outbound.first).bytes
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
+        let second = try XCTUnwrap(try mac.receive(first, from: macLink).outbound.first).bytes
+        let third = try XCTUnwrap(try phone.receive(second, from: phoneLink).outbound.first).bytes
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
+        let authenticated = try mac.receive(third, from: macLink)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
+        XCTAssertTrue(authenticated.events.contains {
+            if case .ready = $0 { return true }
+            return false
+        })
+
+        let threshold = try XCTUnwrap(try mac.send(.threshold(-70), on: macLink).outbound.first).bytes
+        let confirmation = try phone.receive(threshold, from: phoneLink)
+        XCTAssertTrue(confirmation.events.contains {
+            if case .ready = $0 { return true }
+            return false
+        })
+
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
+        XCTAssertEqual(phone.peerCapabilities(on: LinkID(rawValue: UUID())), 0)
+        let appScreen = try XCTUnwrap(try mac.send(.appScreenState(.active), on: macLink).outbound.first).bytes
+        let received = try phone.receive(appScreen, from: phoneLink)
+        XCTAssertTrue(received.events.contains {
+            if case let .received(message) = $0 { return message.message == .appScreenState(.active) }
+            return false
+        })
+        phone.close(phoneLink)
+        mac.close(macLink)
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
+        let replacementLink = LinkID(rawValue: UUID())
+        _ = try phone.start(on: replacementLink)
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
+        XCTAssertEqual(phone.peerCapabilities(on: replacementLink), 0)
     }
 
     @MainActor

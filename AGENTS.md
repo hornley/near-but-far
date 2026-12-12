@@ -21,3 +21,9 @@ Near But Far pairs a Mac with an iPhone over Bluetooth. The macOS app uses Swift
 - Use the linked GitHub issue and the repository's `bug` or `enhancement` labels where they fit. GitHub operations go through `gh`.
 - No contribution guide, checked-in CI workflow, release automation, or deployment environment policy was found. Do not infer release or production procedures; ask before an action that depends on one.
 - Keep credentials and signing secrets out of source files and logs.
+
+**Do not write code comments or docstrings in source code, tests, scripts, configuration, or generated code. This includes inline, block, documentation, TODO, and FIXME comments.**
+
+## No-code-comments gate
+
+Create the local environment with `python3 -m venv DerivedData/comment-gate-venv` and install the pinned parser dependencies with `DerivedData/comment-gate-venv/bin/pip install -r requirements-comment-gate.txt`. Run the self-check with `DerivedData/comment-gate-venv/bin/python scripts/check_added_comments.py --self-check`. The verified local gate command is `DerivedData/comment-gate-venv/bin/python scripts/check_added_comments.py --base "$(git merge-base origin/main HEAD)" --include-working-tree`; use the PR base ref in place of `origin/main` when the PR targets another branch.
