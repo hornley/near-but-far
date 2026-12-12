@@ -1,6 +1,20 @@
 import XCTest
+import Security
 
 final class LowPowerOperationTests: XCTestCase {
+    func testSigningRequirementsPinVerifiedTeamAndIdentifiers() {
+        let expected = [
+            (lowPowerClientRequirement, "com.nearbutfar.mac"),
+            (lowPowerDaemonRequirement, "com.nearbutfar.mac.lowpower")
+        ]
+        for (requirement, identifier) in expected {
+            XCTAssertEqual(requirement, "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"L4J95GK2UU\"")
+            var compiled: SecRequirement?
+            XCTAssertEqual(SecRequirementCreateWithString(requirement as CFString, [], &compiled), errSecSuccess)
+            XCTAssertNotNil(compiled)
+        }
+    }
+
     final class System: LowPowerSystemOperations {
         enum Failure: Error { case failed }
         var values: [LowPowerSource: Bool] = [.battery: false, .adapter: false]

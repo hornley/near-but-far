@@ -1,8 +1,8 @@
 import Foundation
 
 let lowPowerServiceName = "com.nearbutfar.mac.lowpower"
-let lowPowerClientRequirement = "anchor apple generic and identifier \"com.nearbutfar.mac\" and certificate leaf[subject.OU] = \"BQ8ZQSTGXG\""
-let lowPowerDaemonRequirement = "anchor apple generic and identifier \"com.nearbutfar.mac.lowpower\" and certificate leaf[subject.OU] = \"BQ8ZQSTGXG\""
+let lowPowerClientRequirement = "anchor apple generic and identifier \"com.nearbutfar.mac\" and certificate leaf[subject.OU] = \"L4J95GK2UU\""
+let lowPowerDaemonRequirement = "anchor apple generic and identifier \"com.nearbutfar.mac.lowpower\" and certificate leaf[subject.OU] = \"L4J95GK2UU\""
 
 @objc protocol LowPowerXPC {
     func enable(reply: @escaping (Bool) -> Void)

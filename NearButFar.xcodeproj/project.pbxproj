@@ -24,7 +24,7 @@
         B20000000000000000000006 = {isa = PBXBuildFile; fileRef = F20000000000000000000001; };
         B20000000000000000000007 = {isa = PBXBuildFile; fileRef = F20000000000000000000005; };
         B2000000000000000000000C = {isa = PBXBuildFile; fileRef = F20000000000000000000005; };
-        B20000000000000000000008 = {isa = PBXBuildFile; fileRef = E20000000000000000000001; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+        B20000000000000000000008 = {isa = PBXBuildFile; fileRef = E20000000000000000000001; };
         B20000000000000000000009 = {isa = PBXBuildFile; fileRef = F20000000000000000000006; };
         B20000000000000000000010 = {isa = PBXBuildFile; fileRef = F20000000000000000000002; };
         B20000000000000000000011 = {isa = PBXBuildFile; fileRef = F20000000000000000000001; };
@@ -483,8 +483,8 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
-        520000000000000000000001 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; PRODUCT_NAME = com.nearbutfar.mac.lowpower; PRODUCT_BUNDLE_IDENTIFIER = com.nearbutfar.mac.lowpower; SDKROOT = macosx; SWIFT_VERSION = 5.0; MACOSX_DEPLOYMENT_TARGET = 14.0; }; name = Debug; };
-        520000000000000000000002 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; PRODUCT_NAME = com.nearbutfar.mac.lowpower; PRODUCT_BUNDLE_IDENTIFIER = com.nearbutfar.mac.lowpower; SDKROOT = macosx; SWIFT_VERSION = 5.0; MACOSX_DEPLOYMENT_TARGET = 14.0; }; name = Release; };
+        520000000000000000000001 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; ENABLE_HARDENED_RUNTIME = YES; OTHER_CODE_SIGN_FLAGS = "--identifier com.nearbutfar.mac.lowpower"; PRODUCT_NAME = com.nearbutfar.mac.lowpower; PRODUCT_BUNDLE_IDENTIFIER = com.nearbutfar.mac.lowpower; SDKROOT = macosx; SWIFT_VERSION = 5.0; MACOSX_DEPLOYMENT_TARGET = 14.0; }; name = Debug; };
+        520000000000000000000002 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; ENABLE_HARDENED_RUNTIME = YES; OTHER_CODE_SIGN_FLAGS = "--identifier com.nearbutfar.mac.lowpower"; PRODUCT_NAME = com.nearbutfar.mac.lowpower; PRODUCT_BUNDLE_IDENTIFIER = com.nearbutfar.mac.lowpower; SDKROOT = macosx; SWIFT_VERSION = 5.0; MACOSX_DEPLOYMENT_TARGET = 14.0; }; name = Release; };
 
 		500000000000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
