@@ -21,6 +21,10 @@ final class PhoneLowPowerTests: XCTestCase {
         XCTAssertFalse(model.lowPowerPending)
         XCTAssertEqual(model.lowPowerDisplay, .failed)
         XCTAssertEqual(model.lowPowerSnapshot?.adapter, .off)
+        XCTAssertTrue(model.canSetLowPower)
+        XCTAssertTrue(model.beginLowPowerRequest(id: 2, target: .on, route: .bluetooth))
+        model.receiveLowPowerSnapshot(snapshot(.on, .on, id: 2, outcome: .confirmed), route: .bluetooth)
+        XCTAssertEqual(model.lowPowerDisplay, .on)
     }
 
     func testRemoteDropReconnectAndTimeoutRequireFreshSnapshot() {

@@ -45,11 +45,11 @@ final class MacLowPowerController {
         lowPowerClient = client
         lowPowerTimeout = timeout
         self.preferences = preferences
-        lowPowerRemovable = client.status != .notRegistered
+        lowPowerRemovable = Self.isRegistered(client.status)
     }
 
     func restoreLowPower() {
-        lowPowerRemovable = lowPowerClient.status != .notRegistered
+        lowPowerRemovable = Self.isRegistered(lowPowerClient.status)
         if lowPowerClient.status == .requiresApproval {
             lowPowerStatus = "Approve Near But Far in System Settings > General > Login Items & Extensions, then try again."
             publishLowPowerAvailability(.setupRequired)
@@ -57,8 +57,10 @@ final class MacLowPowerController {
         }
         guard preferences.bool(forKey: Self.preferenceKey) else { return }
         guard lowPowerClient.status == .enabled else {
-            lowPowerStatus = "The Low Power Mode helper is unavailable or needs approval."
-            publishLowPowerAvailability(lowPowerClient.status == .requiresApproval ? .setupRequired : .unavailable)
+            lowPowerStatus = lowPowerClient.status == .notFound
+                ? "The Low Power Mode helper could not be found. Quit and reopen Near But Far, then try setup again."
+                : "The Low Power Mode helper is unavailable. Try setup again."
+            publishLowPowerAvailability(.unavailable)
             return
         }
         setupLowPower()
@@ -68,13 +70,38 @@ final class MacLowPowerController {
         guard !lowPowerBusy, !lowPowerEnabled else { return }
         lowPowerBusy = true
         lowPowerGeneration += 1
+        var registrationError: Error?
+        if lowPowerClient.status == .notRegistered || lowPowerClient.status == .notFound {
+            do { try lowPowerClient.register() }
+            catch { registrationError = error }
+        }
         do {
-            if lowPowerClient.status == .notRegistered { try lowPowerClient.register() }
-            lowPowerRemovable = lowPowerClient.status != .notRegistered
-            guard lowPowerClient.status == .enabled else {
+            lowPowerRemovable = Self.isRegistered(lowPowerClient.status)
+            switch lowPowerClient.status {
+            case .enabled:
+                break
+            case .requiresApproval:
                 lowPowerBusy = false
                 lowPowerStatus = "Approve Near But Far in System Settings > General > Login Items & Extensions, then try again."
                 publishLowPowerAvailability(.setupRequired)
+                return
+            case .notFound:
+                if let registrationError { throw registrationError }
+                lowPowerBusy = false
+                lowPowerStatus = "The Low Power Mode helper could not be found. Quit and reopen Near But Far, then try setup again."
+                publishLowPowerAvailability(.unavailable)
+                return
+            case .notRegistered:
+                if let registrationError { throw registrationError }
+                lowPowerBusy = false
+                lowPowerStatus = "The Low Power Mode helper could not be registered. Try setup again."
+                publishLowPowerAvailability(.unavailable)
+                return
+            @unknown default:
+                if let registrationError { throw registrationError }
+                lowPowerBusy = false
+                lowPowerStatus = "The Low Power Mode helper is unavailable. Try setup again."
+                publishLowPowerAvailability(.unavailable)
                 return
             }
             let generation = lowPowerGeneration
@@ -104,9 +131,22 @@ final class MacLowPowerController {
             }
         } catch {
             lowPowerBusy = false
-            lowPowerStatus = "Helper setup failed. Check approval and try again."
+            lowPowerRemovable = Self.isRegistered(lowPowerClient.status)
+            if lowPowerClient.status == .requiresApproval {
+                lowPowerStatus = "Approve Near But Far in System Settings > General > Login Items & Extensions, then try again."
+                publishLowPowerAvailability(.setupRequired)
+                return
+            }
+            let error = error as NSError
+            let allowedDomains = [NSCocoaErrorDomain, NSPOSIXErrorDomain, "SMAppServiceErrorDomain"]
+            let domain = allowedDomains.contains(error.domain) ? error.domain : "other"
+            lowPowerStatus = "Helper registration failed (\(domain), code \(error.code)). Try setup again."
             publishLowPowerAvailability(.unavailable)
         }
+    }
+
+    private static func isRegistered(_ status: SMAppService.Status) -> Bool {
+        status == .enabled || status == .requiresApproval
     }
 
     func disableLowPower() {
@@ -129,7 +169,7 @@ final class MacLowPowerController {
                     try await lowPowerClient.unregisterPending()
                 }
                 else { try await lowPowerClient.unregisterAfterDisable() }
-                lowPowerRemovable = lowPowerClient.status != .notRegistered
+                lowPowerRemovable = Self.isRegistered(lowPowerClient.status)
                 lowPowerStatus = "Remote Low Power Mode is off."
             } catch {
                 lowPowerStatus = "Could not confirm helper removal. Remote control is disabled in this app; check Login Items & Extensions."
@@ -156,7 +196,7 @@ final class MacLowPowerController {
         lowPowerWritePending = false
         lowPowerRefreshPending = false
         lowPowerBusy = false
-        lowPowerRemovable = lowPowerClient.status != .notRegistered
+        lowPowerRemovable = Self.isRegistered(lowPowerClient.status)
         lowPowerClient.disconnect()
         lowPowerTimer?.invalidate()
         lowPowerTimer = nil

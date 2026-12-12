@@ -10,11 +10,17 @@ final class MacLowPowerControllerTests: XCTestCase {
         var writes = 0
         var reads = 0
         var registrations = 0
+        var registrationError: Error?
+        var registrationStatus: SMAppService.Status?
         var pendingRemovals = 0
         var enableReply: ((Bool) -> Void)?
         var autoEnable = true
         var disconnected = false
-        func register() throws { registrations += 1 }
+        func register() throws {
+            registrations += 1
+            if let registrationStatus { status = registrationStatus }
+            if let registrationError { throw registrationError }
+        }
         func unregisterAfterDisable() async throws { status = .notRegistered }
         func unregisterPending() async throws { pendingRemovals += 1; status = .notRegistered }
         func connect(onError: @escaping (Error) -> Void) -> LowPowerXPC { self }
@@ -31,6 +37,169 @@ final class MacLowPowerControllerTests: XCTestCase {
     private func preferences() -> UserDefaults { UserDefaults(suiteName: UUID().uuidString)! }
 
     private func drain() async { for _ in 0..<10 { await Task.yield() } }
+
+    func testSetupReportsServiceStatusesAndFailsClosed() async {
+        for status: SMAppService.Status in [.notFound, .notRegistered, .requiresApproval, .enabled] {
+            let helper = Helper()
+            helper.status = status
+            let controller = MacLowPowerController(client: helper, preferences: preferences())
+            var snapshots: [LowPowerSnapshot] = []
+            controller.onBroadcast = { snapshots.append($0) }
+            controller.setupLowPower()
+            await drain()
+            XCTAssertEqual(helper.registrations, (status == .notRegistered || status == .notFound) ? 1 : 0)
+            XCTAssertEqual(controller.lowPowerRemovable, status == .enabled || status == .requiresApproval)
+            XCTAssertEqual(controller.lowPowerEnabled, status == .enabled)
+            if status != .enabled {
+                XCTAssertFalse(controller.lowPowerBusy)
+                XCTAssertNil(helper.enableReply)
+                XCTAssertEqual(snapshots.last?.availability, status == .requiresApproval ? .setupRequired : .unavailable)
+                XCTAssertEqual(controller.lowPowerStatus.contains("Approve"), status == .requiresApproval)
+                XCTAssertTrue(controller.lowPowerStatus.contains("try") || controller.lowPowerStatus.contains("Try"))
+            }
+            if status == .notFound { XCTAssertTrue(controller.lowPowerStatus.contains("could not be found")) }
+            if status == .notRegistered { XCTAssertTrue(controller.lowPowerStatus.contains("could not be registered")) }
+            controller.shutdown()
+        }
+    }
+
+    func testRegistrationErrorReportsSafeDomainAndCode() {
+        let helper = Helper()
+        helper.status = .notRegistered
+        helper.registrationError = NSError(domain: "private credential", code: 42, userInfo: [NSLocalizedDescriptionKey: "private secret"])
+        let controller = MacLowPowerController(client: helper, preferences: preferences())
+        var snapshots: [LowPowerSnapshot] = []
+        controller.onBroadcast = { snapshots.append($0) }
+        controller.setupLowPower()
+        XCTAssertEqual(helper.registrations, 1)
+        XCTAssertFalse(controller.lowPowerEnabled)
+        XCTAssertFalse(controller.lowPowerBusy)
+        XCTAssertFalse(controller.lowPowerRemovable)
+        XCTAssertNil(helper.enableReply)
+        XCTAssertEqual(snapshots.last?.availability, .unavailable)
+        XCTAssertTrue(controller.lowPowerStatus.contains("other, code 42"))
+        XCTAssertFalse(controller.lowPowerStatus.contains("private"))
+        XCTAssertTrue(controller.lowPowerStatus.contains("Try setup again"))
+    }
+
+    func testRegistrationErrorTransitionToApprovalReportsSetupRequired() {
+        let helper = Helper()
+        helper.status = .notFound
+        helper.registrationStatus = .requiresApproval
+        helper.registrationError = NSError(domain: NSCocoaErrorDomain, code: 1)
+        let controller = MacLowPowerController(client: helper, preferences: preferences())
+        var snapshots: [LowPowerSnapshot] = []
+        controller.onBroadcast = { snapshots.append($0) }
+        controller.setupLowPower()
+        XCTAssertEqual(helper.registrations, 1)
+        XCTAssertFalse(controller.lowPowerBusy)
+        XCTAssertFalse(controller.lowPowerEnabled)
+        XCTAssertTrue(controller.lowPowerRemovable)
+        XCTAssertTrue(controller.lowPowerStatus.contains("Approve"))
+        XCTAssertEqual(snapshots.last?.availability, .setupRequired)
+        XCTAssertNil(helper.enableReply)
+        XCTAssertEqual(helper.reads, 0)
+    }
+
+    func testSuccessfulRegistrationTransitions() async {
+        for status: SMAppService.Status in [.enabled, .requiresApproval] {
+            let helper = Helper()
+            helper.status = .notFound
+            helper.registrationStatus = status
+            let controller = MacLowPowerController(client: helper, preferences: preferences())
+            var snapshots: [LowPowerSnapshot] = []
+            controller.onBroadcast = { snapshots.append($0) }
+            controller.setupLowPower()
+            await drain()
+            XCTAssertEqual(helper.registrations, 1)
+            XCTAssertTrue(controller.lowPowerRemovable)
+            XCTAssertFalse(controller.lowPowerBusy)
+            XCTAssertEqual(controller.lowPowerEnabled, status == .enabled)
+            if status == .enabled {
+                XCTAssertNotNil(helper.enableReply)
+                XCTAssertEqual(helper.reads, 1)
+            } else {
+                XCTAssertNil(helper.enableReply)
+                XCTAssertEqual(helper.reads, 0)
+                XCTAssertEqual(snapshots.last?.availability, .setupRequired)
+            }
+            controller.shutdown()
+        }
+    }
+
+    func testRetryAfterRegistrationError() async {
+        let helper = Helper()
+        helper.status = .notRegistered
+        helper.registrationError = NSError(domain: NSCocoaErrorDomain, code: 1)
+        let controller = MacLowPowerController(client: helper, preferences: preferences())
+        controller.setupLowPower()
+        XCTAssertFalse(controller.lowPowerBusy)
+        helper.registrationError = nil
+        helper.registrationStatus = .enabled
+        controller.setupLowPower()
+        await drain()
+        XCTAssertEqual(helper.registrations, 2)
+        XCTAssertTrue(controller.lowPowerEnabled)
+        XCTAssertEqual(helper.reads, 1)
+        controller.shutdown()
+    }
+
+    func testRestoreReportsMissingHelperClearly() {
+        let defaults = preferences()
+        defaults.set(true, forKey: "remoteLowPowerEnabled")
+        let helper = Helper()
+        helper.status = .notFound
+        let controller = MacLowPowerController(client: helper, preferences: defaults)
+        var snapshots: [LowPowerSnapshot] = []
+        controller.onBroadcast = { snapshots.append($0) }
+        controller.restoreLowPower()
+        XCTAssertTrue(controller.lowPowerStatus.contains("could not be found"))
+        XCTAssertEqual(helper.registrations, 0)
+        XCTAssertFalse(controller.lowPowerRemovable)
+        XCTAssertFalse(controller.lowPowerBusy)
+        XCTAssertNil(helper.enableReply)
+        XCTAssertEqual(helper.reads, 0)
+        XCTAssertEqual(snapshots.last?.availability, .unavailable)
+    }
+
+    func testApprovalRetryEnablesOnlyAfterServiceIsApproved() async {
+        let helper = Helper()
+        helper.status = .notFound
+        helper.registrationStatus = .requiresApproval
+        helper.registrationError = NSError(domain: "SMAppServiceErrorDomain", code: 1)
+        let controller = MacLowPowerController(client: helper, preferences: preferences())
+        controller.setupLowPower()
+        XCTAssertNil(helper.enableReply)
+        XCTAssertEqual(helper.reads, 0)
+        controller.setupLowPower()
+        XCTAssertNil(helper.enableReply)
+        XCTAssertEqual(helper.registrations, 1)
+        helper.status = .enabled
+        controller.setupLowPower()
+        await drain()
+        XCTAssertEqual(helper.registrations, 1)
+        XCTAssertTrue(controller.lowPowerEnabled)
+        XCTAssertEqual(helper.reads, 1)
+        controller.shutdown()
+    }
+
+    func testMissingRegistrationErrorRetainsDiagnosticAndCanRetry() async {
+        let helper = Helper()
+        helper.status = .notFound
+        helper.registrationError = NSError(domain: "SMAppServiceErrorDomain", code: 7)
+        let controller = MacLowPowerController(client: helper, preferences: preferences())
+        controller.setupLowPower()
+        XCTAssertTrue(controller.lowPowerStatus.contains("SMAppServiceErrorDomain, code 7"))
+        XCTAssertFalse(controller.lowPowerRemovable)
+        XCTAssertNil(helper.enableReply)
+        helper.registrationError = nil
+        helper.registrationStatus = .enabled
+        controller.setupLowPower()
+        await drain()
+        XCTAssertEqual(helper.registrations, 2)
+        XCTAssertTrue(controller.lowPowerEnabled)
+        controller.shutdown()
+    }
 
     func testFreshReadAndPartialFailureBroadcastAndReply() async {
         let helper = Helper()
@@ -203,7 +372,7 @@ final class MacLowPowerControllerTests: XCTestCase {
     }
 
     func testDisabledPreferenceDoesNotEnableRegisteredOrUnregisteredHelper() {
-        for status: SMAppService.Status in [.enabled, .notRegistered] {
+        for status: SMAppService.Status in [.enabled, .notRegistered, .notFound] {
             let helper = Helper()
             helper.status = status
             let controller = MacLowPowerController(client: helper, preferences: preferences())
@@ -212,7 +381,7 @@ final class MacLowPowerControllerTests: XCTestCase {
             controller.restoreLowPower()
             controller.refreshLowPower()
             XCTAssertFalse(controller.lowPowerEnabled)
-            XCTAssertEqual(controller.lowPowerRemovable, status != .notRegistered)
+            XCTAssertEqual(controller.lowPowerRemovable, status == .enabled)
             XCTAssertEqual(snapshots.last?.availability, .disabled)
             XCTAssertEqual(helper.registrations, 0)
             XCTAssertNil(helper.enableReply)

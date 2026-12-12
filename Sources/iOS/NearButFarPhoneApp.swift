@@ -206,22 +206,20 @@ private struct PhoneContentView: View {
 
     private var lowPowerControl: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Mac Low Power Mode")
-                Spacer()
-                Text(lowPowerTitle).fontWeight(.semibold)
-            }
+            Toggle("Mac Low Power Mode", isOn: Binding(
+                get: { model.lowPowerSnapshot?.battery == .on && model.lowPowerSnapshot?.adapter == .on },
+                set: { central.setLowPower($0 ? .on : .off) }
+            ))
             .font(.caption)
-            if let snapshot = model.lowPowerSnapshot, snapshot.outcome == .failed {
+            .disabled(!central.canSetLowPower)
+            .accessibilityValue(lowPowerTitle)
+            if model.lowPowerPending || (model.lowPowerDisplay != .on && model.lowPowerDisplay != .off) {
+                Text(lowPowerTitle).font(.caption.weight(.semibold))
+            }
+            if let snapshot = model.lowPowerSnapshot, model.lowPowerDisplay == .failed {
                 Text("Battery: \(powerValue(snapshot.battery)) · Adapter: \(powerValue(snapshot.adapter))")
                     .font(.caption)
             }
-            HStack {
-                Button("Turn on") { central.setLowPower(.on) }
-                Button("Turn off") { central.setLowPower(.off) }
-            }
-            .font(.caption.weight(.semibold))
-            .disabled(!central.canSetLowPower)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 8)
