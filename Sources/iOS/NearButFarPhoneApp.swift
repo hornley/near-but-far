@@ -199,6 +199,50 @@ private struct PhoneContentView: View {
             statusRow("Mac monitoring", value: macMonitoringTitle)
             Divider().overlay(.white.opacity(0.16))
             statusRow("App screen", value: appScreenTitle)
+            Divider().overlay(.white.opacity(0.16))
+            lowPowerControl
+        }
+    }
+
+    private var lowPowerControl: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Mac Low Power Mode", isOn: Binding(
+                get: { model.lowPowerSnapshot?.battery == .on && model.lowPowerSnapshot?.adapter == .on },
+                set: { central.setLowPower($0 ? .on : .off) }
+            ))
+            .font(.caption)
+            .disabled(!central.canSetLowPower)
+            .accessibilityValue(lowPowerTitle)
+            if model.lowPowerPending || (model.lowPowerDisplay != .on && model.lowPowerDisplay != .off) {
+                Text(lowPowerTitle).font(.caption.weight(.semibold))
+            }
+            if let snapshot = model.lowPowerSnapshot, model.lowPowerDisplay == .failed {
+                Text("Battery: \(powerValue(snapshot.battery)) · Adapter: \(powerValue(snapshot.adapter))")
+                    .font(.caption)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 8)
+    }
+
+    private var lowPowerTitle: String {
+        if model.lowPowerPending { return "Waiting for Mac" }
+        switch model.lowPowerDisplay {
+        case .on: return "On"
+        case .off: return "Off"
+        case .mixed: return "Mixed"
+        case .setupRequired: return "Setup required on Mac"
+        case .unavailable: return "Unavailable"
+        case .failed: return "Change failed"
+        case .unconfirmed: return "Change unconfirmed"
+        }
+    }
+
+    private func powerValue(_ value: LowPowerValue) -> String {
+        switch value {
+        case .on: return "On"
+        case .off: return "Off"
+        case .unknown: return "Unknown"
         }
     }
 
@@ -340,7 +384,7 @@ private struct PhoneContentView: View {
     }
 
     private var presencePresentation: PhonePresencePresentation {
-        PhonePresencePresentation(state: model.presenceState)
+        model.presencePresentation
     }
 
     private var statusTitle: String { presencePresentation.headline }
@@ -350,7 +394,7 @@ private struct PhoneContentView: View {
     private var statusContext: String? {
         switch model.presenceState {
         case .waiting:
-            return central.connectionState.isEmpty ? nil : central.connectionState
+            return presencePresentation.isRemote || central.connectionState.isEmpty ? nil : central.connectionState
         case .nearby:
             return nil
         case .weakSignalCountdown(_):
@@ -360,8 +404,7 @@ private struct PhoneContentView: View {
         case .away:
             return "Phone appears away · local estimate"
         case .unavailable:
-            let context = central.bluetoothState == "Bluetooth on" ? central.connectionState : central.bluetoothState
-            return context.isEmpty ? nil : context
+            return presencePresentation.unavailableContext(bluetoothState: central.bluetoothState, connectionState: central.connectionState)
         }
     }
 

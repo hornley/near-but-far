@@ -22,7 +22,7 @@ Near But Far pairs a Mac with an iPhone over Bluetooth. The macOS app uses Swift
 - No contribution guide, checked-in CI workflow, release automation, or deployment environment policy was found. Do not infer release or production procedures; ask before an action that depends on one.
 - Keep credentials and signing secrets out of source files and logs.
 
-**Do not write code comments or docstrings in source code, tests, scripts, configuration, or generated code. This includes inline, block, documentation, TODO, and FIXME comments.**
+Do not write code comments or docstrings in source code, tests, scripts, configuration, or generated code. This includes inline, block, documentation, TODO, and FIXME comments. Reject newly added code comments or docstrings with the required automatic language-aware check; review alone is insufficient.
 
 ## No-code-comments gate
 

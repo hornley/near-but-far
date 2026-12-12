@@ -435,7 +435,7 @@ final class NearButFarTests: XCTestCase {
         XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
         XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
         let authenticated = try mac.receive(third, from: macLink)
-        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), PeerCapability.lowPowerReceive)
         XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
         XCTAssertTrue(authenticated.events.contains {
             if case .ready = $0 { return true }
@@ -449,8 +449,8 @@ final class NearButFarTests: XCTestCase {
             return false
         })
 
-        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), 0)
-        XCTAssertEqual(mac.peerCapabilities(on: macLink), 0)
+        XCTAssertEqual(phone.peerCapabilities(on: phoneLink), PeerCapability.lowPowerReceive)
+        XCTAssertEqual(mac.peerCapabilities(on: macLink), PeerCapability.lowPowerReceive)
         XCTAssertEqual(phone.peerCapabilities(on: LinkID(rawValue: UUID())), 0)
         let appScreen = try XCTUnwrap(try mac.send(.appScreenState(.active), on: macLink).outbound.first).bytes
         let received = try phone.receive(appScreen, from: phoneLink)
@@ -622,6 +622,69 @@ final class NearButFarTests: XCTestCase {
             PhonePresencePresentation(state: .weakSignalCountdown(44)).announcementTitle,
             weak.announcementTitle
         )
+    }
+
+    @MainActor
+    func testRemotePresencePresentationTracksAuthenticatedRouteWithoutChangingPresence() {
+        let model = PhoneModel()
+        model.setBluetoothAvailable(false)
+        XCTAssertEqual(model.presencePresentation.headline, "Unavailable")
+        XCTAssertEqual(model.presencePresentation.unavailableContext(bluetoothState: "Bluetooth off", connectionState: "Connecting"), "Bluetooth off")
+
+        model.didUpdateRemoteSession(ready: false, appScreenState: nil)
+        XCTAssertEqual(model.presencePresentation.headline, "Unavailable")
+        model.didUpdateRemoteSession(ready: false, appScreenState: nil, authenticationFailed: true)
+        XCTAssertEqual(model.presencePresentation.announcementTitle, "Unavailable")
+        model.didUpdateRemoteSession(ready: true, appScreenState: .inactive)
+        XCTAssertEqual(model.presenceState, .unavailable)
+        XCTAssertEqual(model.presencePresentation.headline, "Remote")
+        XCTAssertEqual(model.presencePresentation.detailsHeadline, "Remote")
+        XCTAssertEqual(model.presencePresentation.announcementTitle, "Remote")
+        XCTAssertNil(model.presencePresentation.unavailableContext(bluetoothState: "Bluetooth off", connectionState: "Connecting"))
+        model.didUpdateRemoteSession(ready: false, appScreenState: nil)
+        XCTAssertEqual(model.presencePresentation.headline, "Unavailable")
+    }
+
+    @MainActor
+    func testRemotePresentationWithBluetoothOnAndNoAuthenticatedSession() {
+        let model = PhoneModel()
+        model.setBluetoothAvailable(true)
+        XCTAssertEqual(model.presenceState, .waiting)
+        XCTAssertEqual(model.presencePresentation.headline, "Waiting for Mac")
+
+        model.didUpdateRemoteSession(ready: true, appScreenState: nil)
+        XCTAssertFalse(model.hasReceivedRemoteAppScreenState)
+        XCTAssertEqual(model.presencePresentation.headline, "Remote")
+        XCTAssertNil(model.presencePresentation.unavailableContext(bluetoothState: "Bluetooth on", connectionState: "Connecting"))
+        model.didUpdateRemoteSession(ready: true, appScreenState: .inactive)
+        model.didUpdateRemoteSession(ready: true, appScreenState: nil)
+        XCTAssertEqual(model.presencePresentation.headline, "Remote")
+
+        model.didAuthenticate(peerID: UUID())
+        XCTAssertEqual(model.presencePresentation.headline, "Waiting for Mac")
+        model.didDisconnect(cause: .reconnectAttempt, at: .now)
+        XCTAssertEqual(model.presencePresentation.headline, "Remote")
+        model.didUpdateRemoteSession(ready: false, appScreenState: nil, authenticationFailed: true)
+        XCTAssertEqual(model.presencePresentation.headline, "Waiting for Mac")
+        model.didUpdateRemoteSession(ready: true, appScreenState: nil)
+        model.didUpdateRemoteSession(ready: false, appScreenState: nil)
+        XCTAssertEqual(model.presencePresentation.headline, "Waiting for Mac")
+    }
+
+    @MainActor
+    func testRemoteRouteDoesNotOverrideBluetoothPresenceOrCountdown() {
+        let model = PhoneModel()
+        let start = ContinuousClock.now
+        model.didUpdateRemoteSession(ready: true, appScreenState: .inactive)
+        model.didAuthenticate(peerID: UUID())
+        model.didReceiveAuthenticated(.challenge(sequence: 1), at: start)
+        XCTAssertEqual(model.presencePresentation.headline, "Nearby")
+        model.didDisconnect(cause: .transportLost, at: start)
+        XCTAssertEqual(model.presencePresentation.headline, "Signal lost")
+        model.refreshPresence(at: start.advanced(by: .seconds(60)))
+        XCTAssertEqual(model.presencePresentation.headline, "Away")
+        model.setBluetoothAvailable(false)
+        XCTAssertEqual(model.presencePresentation.headline, "Remote")
     }
 
     @MainActor

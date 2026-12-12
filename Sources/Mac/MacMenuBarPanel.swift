@@ -155,6 +155,25 @@ struct MacMenuBarPanel: View {
                     .foregroundStyle(.secondary)
             }
 
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Remote Low Power Mode")
+                    .font(.subheadline.weight(.medium))
+                Text("Setup installs a restricted helper and requires administrator approval. The paired iPhone can change Low Power Mode for battery and power adapter.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(coordinator.lowPowerStatus)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if !coordinator.lowPowerEnabled {
+                    Button("Set up remote Low Power Mode") { coordinator.setupLowPower() }
+                        .disabled(coordinator.lowPowerBusy)
+                }
+                if coordinator.lowPowerRemovable || coordinator.lowPowerEnabled {
+                    Button("Disable and remove helper") { coordinator.disableLowPower() }
+                        .disabled(coordinator.lowPowerBusy)
+                }
+            }
+
             Button("Pair iPhone", systemImage: "qrcode") {
                 openPairing()
             }

@@ -35,6 +35,43 @@ enum AppScreenState: UInt8, Equatable {
     case active = 2
 }
 
+enum LowPowerValue: UInt8, Equatable {
+    case unknown = 0
+    case off = 1
+    case on = 2
+}
+
+enum LowPowerAvailability: UInt8, Equatable {
+    case available = 1
+    case setupRequired = 2
+    case disabled = 3
+    case unavailable = 4
+    case unsupported = 5
+}
+
+enum LowPowerRequestOutcome: UInt8, Equatable {
+    case confirmed = 1
+    case failed = 2
+}
+
+struct LowPowerSnapshot: Equatable {
+    let battery: LowPowerValue
+    let adapter: LowPowerValue
+    let availability: LowPowerAvailability
+    let requestID: UInt32?
+    let outcome: LowPowerRequestOutcome?
+
+    var isValid: Bool {
+        (requestID == nil) == (outcome == nil) &&
+        (outcome != .confirmed || (availability == .available && battery != .unknown && battery == adapter))
+    }
+}
+
+enum LowPowerTarget: UInt8, Equatable {
+    case off = 1
+    case on = 2
+}
+
 enum PeerMessage: Equatable {
     case pairingPrepared
     case pairingAccepted
@@ -47,6 +84,8 @@ enum PeerMessage: Equatable {
     case appScreenCommand(AppScreenCommand)
     case appScreenState(AppScreenState)
     case macBatteryLevel(UInt8?)
+    case setLowPowerMode(requestID: UInt32, target: LowPowerTarget)
+    case lowPowerSnapshot(LowPowerSnapshot)
 }
 
 struct VerifiedMessage {
@@ -145,6 +184,10 @@ struct SessionEffects {
         self.events = events
         self.generatedPairingPrepared = generatedPairingPrepared
     }
+}
+
+enum PeerCapability {
+    static let lowPowerReceive: UInt32 = 1
 }
 
 @MainActor
@@ -314,6 +357,11 @@ final class PeerSession {
     func send(_ message: PeerMessage, on link: LinkID) throws -> SessionEffects {
         guard let state = active, state.id == link, case .established = state.phase,
               Self.operationalMessage(message, isValidForSender: role) else { throw PeerSessionError.invalidState }
+        switch message {
+        case .setLowPowerMode, .lowPowerSnapshot:
+            guard state.peerCapabilities & PeerCapability.lowPowerReceive != 0 else { throw PeerSessionError.invalidState }
+        default: break
+        }
         do {
             let bytes = try seal(message, on: state)
             return SessionEffects(outbound: [OutboundRecord(link: link, bytes: bytes)], events: [])
@@ -419,7 +467,8 @@ final class PeerSession {
         case (.mac, .established, .acknowledgement), (.phone, .established, .challenge),
              (.phone, .established, .status), (.phone, .established, .threshold),
              (.phone, .established, .macBatteryLevel), (.phone, .established, .countdownDuration),
-             (.mac, .established, .appScreenCommand), (.phone, .established, .appScreenState):
+             (.mac, .established, .appScreenCommand), (.phone, .established, .appScreenState),
+             (.mac, .established, .setLowPowerMode), (.phone, .established, .lowPowerSnapshot):
             guard next.expectedPeerID == peerID else { throw PeerSessionError.wrongPeer }
         default:
             throw PeerSessionError.invalidState
@@ -468,6 +517,17 @@ final class PeerSession {
         case let .countdownDuration(value):
             var encoded = value.bigEndian
             withUnsafeBytes(of: &encoded) { bytes.append(contentsOf: $0) }
+        case let .setLowPowerMode(requestID, target):
+            bytes.append(contentsOf: Self.uint32(requestID))
+            bytes.append(target.rawValue)
+        case let .lowPowerSnapshot(snapshot):
+            bytes.append(contentsOf: [snapshot.battery.rawValue, snapshot.adapter.rawValue, snapshot.availability.rawValue])
+            if let requestID = snapshot.requestID, let outcome = snapshot.outcome {
+                bytes.append(outcome.rawValue)
+                bytes.append(contentsOf: Self.uint32(requestID))
+            } else {
+                bytes.append(0)
+            }
         case .pairingPrepared, .pairingAccepted, .pairingComplete:
             break
         }
@@ -539,6 +599,30 @@ final class PeerSession {
             let value = UInt16(payload[0]) << 8 | UInt16(payload[1])
             guard CountdownDuration(validating: Int(value)) != nil else { throw PeerSessionError.malformedRecord }
             return .countdownDuration(value)
+        case 12:
+            guard role == .mac, payload.count == 5,
+                  let target = LowPowerTarget(rawValue: payload[4]) else { throw PeerSessionError.malformedRecord }
+            return .setLowPowerMode(requestID: readUInt32(Data(payload[0..<4])), target: target)
+        case 13:
+            guard role == .phone, payload.count == 4 || payload.count == 8,
+                  let battery = LowPowerValue(rawValue: payload[0]),
+                  let adapter = LowPowerValue(rawValue: payload[1]),
+                  let availability = LowPowerAvailability(rawValue: payload[2]) else { throw PeerSessionError.malformedRecord }
+            let outcome: LowPowerRequestOutcome?
+            let requestID: UInt32?
+            if payload.count == 4 {
+                guard payload[3] == 0 else { throw PeerSessionError.malformedRecord }
+                outcome = nil
+                requestID = nil
+            } else {
+                guard let decoded = LowPowerRequestOutcome(rawValue: payload[3]) else { throw PeerSessionError.malformedRecord }
+                outcome = decoded
+                requestID = readUInt32(Data(payload[4..<8]))
+            }
+            let snapshot = LowPowerSnapshot(battery: battery, adapter: adapter, availability: availability,
+                                            requestID: requestID, outcome: outcome)
+            guard snapshot.isValid else { throw PeerSessionError.malformedRecord }
+            return .lowPowerSnapshot(snapshot)
         default:
             throw PeerSessionError.malformedRecord
         }
@@ -549,7 +633,7 @@ final class PeerSession {
         case (.phone, .pairingPrepared), (.phone, .pairingComplete), (.phone, .acknowledgement),
              (.mac, .pairingAccepted), (.mac, .pairingComplete), (.mac, .challenge), (.mac, .status),
              (.mac, .threshold), (.mac, .countdownDuration), (.phone, .appScreenCommand), (.mac, .appScreenState),
-             (.mac, .macBatteryLevel):
+             (.mac, .macBatteryLevel), (.phone, .setLowPowerMode), (.mac, .lowPowerSnapshot):
             return true
         default:
             return false
@@ -561,6 +645,10 @@ final class PeerSession {
         case (.mac, .challenge), (.mac, .status), (.phone, .acknowledgement),
              (.phone, .appScreenCommand), (.mac, .appScreenState):
             return true
+        case (.phone, .setLowPowerMode):
+            return true
+        case let (.mac, .lowPowerSnapshot(snapshot)):
+            return snapshot.isValid
         case let (.mac, .macBatteryLevel(level)):
             return level.map { $0 <= 100 } ?? true
         case let (.mac, .threshold(value)):
@@ -585,6 +673,8 @@ final class PeerSession {
         case .appScreenState: 9
         case .macBatteryLevel: 10
         case .countdownDuration: 11
+        case .setLowPowerMode: 12
+        case .lowPowerSnapshot: 13
         }
     }
 

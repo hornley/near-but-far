@@ -7,7 +7,8 @@ use x25519_dalek::{PublicKey, StaticSecret};
 
 const MAX: usize = 1024;
 const CAPABILITY_MARKER: &[u8; 5] = b"NBFC\x01";
-const KNOWN_CAPABILITIES: u32 = 0;
+const LOW_POWER_RECEIVE: u32 = 1;
+const KNOWN_CAPABILITIES: u32 = LOW_POWER_RECEIVE;
 
 fn capabilities(payload: &[u8], known: u32) -> u32 {
     if payload.len() != 9 || &payload[..5] != CAPABILITY_MARKER {
@@ -19,6 +20,7 @@ fn capabilities(payload: &[u8], known: u32) -> u32 {
 fn capability_payload() -> [u8; 9] {
     let mut payload = [0; 9];
     payload[..5].copy_from_slice(CAPABILITY_MARKER);
+    payload[5..].copy_from_slice(&LOW_POWER_RECEIVE.to_be_bytes());
     payload
 }
 
@@ -764,6 +766,11 @@ mod tests {
         for mode in [1, 2] {
             let secret = if mode == 1 { &[7; 32][..] } else { &[] };
             let (phone, mac, _, _) = handshake(mode, secret, secret);
+            for session in [phone, mac] {
+                let mut caps = 0;
+                assert_eq!(unsafe { nbf_session_capabilities(session, &mut caps) }, OK);
+                assert_eq!(caps, LOW_POWER_RECEIVE);
+            }
             let record = seal(phone, b"ordered authenticated record");
             assert_eq!(
                 open(mac, &record),
@@ -784,7 +791,7 @@ mod tests {
         let mut valid = capability_payload();
         valid[8] = 0b101;
         assert_eq!(capabilities(&valid, 0b011), 1);
-        assert_eq!(capabilities(&valid, KNOWN_CAPABILITIES), 0);
+        assert_eq!(capabilities(&valid, KNOWN_CAPABILITIES), LOW_POWER_RECEIVE);
         assert_eq!(capabilities(&[], u32::MAX), 0);
         assert_eq!(capabilities(&valid[..8], u32::MAX), 0);
         valid[4] = 2;
@@ -798,7 +805,7 @@ mod tests {
     fn legacy_interoperability_and_authenticated_capabilities() {
         for mode in [1, 2] {
             for new_role in [1, 2] {
-                for tamper in [false, true] {
+                for (tamper, payload) in [(false, &[][..]), (true, &[][..]), (false, &b"NBFC\x01\x80\x00\x00\x00"[..]), (false, &b"NBFC\x02\x00\x00\x00\x01"[..])] {
                     let phone_sk = [1; 32];
                     let mac_sk = [2; 32];
                     let phone_pk = public(&phone_sk);
@@ -867,7 +874,7 @@ mod tests {
                     let mut plain = [0; MAX];
                     let result = if new_role == 1 {
                         assert_eq!(legacy.read_message(&first, &mut plain).unwrap(), 0);
-                        let n = legacy.write_message(&[], &mut buffer).unwrap();
+                        let n = legacy.write_message(payload, &mut buffer).unwrap();
                         if tamper {
                             buffer[n - 1] ^= 1;
                         }
@@ -884,7 +891,7 @@ mod tests {
                         assert_eq!(status, OK);
                         let n = legacy.read_message(&second, &mut plain).unwrap();
                         assert_eq!(&plain[..n], &capability_payload());
-                        let n = legacy.write_message(&[], &mut buffer).unwrap();
+                        let n = legacy.write_message(payload, &mut buffer).unwrap();
                         if tamper {
                             buffer[n - 1] ^= 1;
                         }
