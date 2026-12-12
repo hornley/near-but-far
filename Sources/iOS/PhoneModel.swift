@@ -61,7 +61,7 @@ enum PhoneDisconnectCause {
 }
 
 enum PhoneAppScreenDisplayState: Equatable {
-    case active, inactive, unavailable
+    case active, inactive, unavailable, authenticationFailed
 }
 
 enum PhoneAppScreenCommandReadiness {
@@ -89,12 +89,25 @@ final class PhoneModel: ObservableObject {
     var authenticatedMacStatus: PhoneMacStatus? { hasReceivedMacStatus ? macStatus : nil }
     @Published private(set) var appScreenState: AppScreenState = .inactive
     @Published private(set) var hasReceivedAppScreenStateForSession = false
+    @Published private(set) var remoteSessionReady = false
+    @Published private(set) var remoteAuthenticationFailed = false
+    @Published private(set) var hasReceivedRemoteAppScreenState = false
+    @Published private(set) var remoteAppScreenState: AppScreenState = .inactive
     var appScreenDisplayState: PhoneAppScreenDisplayState {
-        guard hasReceivedAppScreenStateForSession else { return .unavailable }
-        return appScreenState == .active ? .active : .inactive
+        let state: AppScreenState
+        if sessionReady {
+            guard hasReceivedAppScreenStateForSession else { return .unavailable }
+            state = appScreenState
+        } else {
+            if remoteAuthenticationFailed { return .authenticationFailed }
+            guard remoteSessionReady, hasReceivedRemoteAppScreenState else { return .unavailable }
+            state = remoteAppScreenState
+        }
+        return state == .active ? .active : .inactive
     }
     var canSendAppScreenCommand: Bool {
-        sessionReady && bluetoothAvailable && hasReceivedAppScreenStateForSession
+        if sessionReady { return bluetoothAvailable && hasReceivedAppScreenStateForSession }
+        return remoteSessionReady && hasReceivedRemoteAppScreenState
     }
     var localSignalThreshold: SignalThreshold { presenceTracker.threshold }
     @Published private(set) var authenticatedPeerID: UUID?
@@ -208,6 +221,17 @@ final class PhoneModel: ObservableObject {
         authenticatedPeerID = peerID
         sessionReady = true
         hasReceivedAppScreenStateForSession = false
+    }
+
+    func didUpdateRemoteSession(ready: Bool, appScreenState: AppScreenState?, authenticationFailed: Bool = false) {
+        remoteSessionReady = ready
+        remoteAuthenticationFailed = authenticationFailed
+        if let appScreenState, ready {
+            remoteAppScreenState = appScreenState
+            hasReceivedRemoteAppScreenState = true
+        } else if !ready {
+            hasReceivedRemoteAppScreenState = false
+        }
     }
 
     private func didReadRSSI(_ rssi: Int16?, at now: ContinuousClock.Instant) {

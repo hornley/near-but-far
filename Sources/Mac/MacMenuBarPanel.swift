@@ -137,6 +137,24 @@ struct MacMenuBarPanel: View {
                     .foregroundStyle(.secondary)
             }
 
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Remote Control", isOn: $coordinator.remoteControlEnabled)
+                    .toggleStyle(.switch)
+                Text(coordinator.remoteControlStatus)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let endpoint = coordinator.remoteControlEndpoint {
+                    Text(endpoint)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .accessibilityLabel("Tailscale endpoint \(endpoint)")
+                }
+                Text("Controls Near But Far’s app screen over Tailscale; it does not lock macOS.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Button("Pair iPhone", systemImage: "qrcode") {
                 openPairing()
             }

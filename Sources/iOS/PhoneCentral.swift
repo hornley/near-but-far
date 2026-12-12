@@ -13,24 +13,39 @@ final class PhoneCentral: NSObject, ObservableObject, @preconcurrency CBCentralM
     @Published private(set) var events: [String]
     @Published private(set) var pairingState: PairingScannerState = .unpaired
     @Published private(set) var canRetryConnection = false
+    @Published private(set) var macAddress: String
+    @Published private(set) var macPort: String
 
     var bluetoothIsAvailable: Bool { central.state == .poweredOn }
     var canSendAppScreenCommand: Bool {
-        PhoneAppScreenCommandReadiness.canSend(
-            sessionReady: model.sessionReady,
-            stateReceived: model.hasReceivedAppScreenStateForSession,
-            bluetoothAvailable: bluetoothIsAvailable,
-            hasActiveLink: activeLink != nil,
-            hasSession: session != nil,
-            hasPeripheral: peripheral != nil,
-            hasCharacteristic: acknowledgementCharacteristic != nil
-        )
+        if model.sessionReady {
+            return PhoneAppScreenCommandReadiness.canSend(
+                sessionReady: model.sessionReady,
+                stateReceived: model.hasReceivedAppScreenStateForSession,
+                bluetoothAvailable: bluetoothIsAvailable,
+                hasActiveLink: activeLink != nil,
+                hasSession: session != nil,
+                hasPeripheral: peripheral != nil,
+                hasCharacteristic: acknowledgementCharacteristic != nil
+            )
+        }
+        return model.remoteSessionReady && model.hasReceivedRemoteAppScreenState
+    }
+
+    var usesRemoteControlRoute: Bool {
+        !model.sessionReady && (remoteClient?.hasActiveRoute ?? false)
     }
 
     private let restorationID = "com.hornley.nearbutfar.phone.central"
     private let eventsKey = "nearButFar.bleEvents"
     private let installMarkerKey = "nearButFar.phone.installInitialized.v1"
     private let store = PhonePairedIdentityStore()
+    private var remoteClient: PhoneRemoteControlClient?
+    private var remoteRetryTask: Task<Void, Never>?
+    private var statusScreenVisible = false
+    private var appForegrounded = false
+    private static let macAddressKey = "nearButFar.phone.remoteMacAddress"
+    private static let macPortKey = "nearButFar.phone.remoteMacPort"
     private var central: CBCentralManager!
     private var presenceTimer: Timer?
     private var peripheral: CBPeripheral?
@@ -64,7 +79,18 @@ final class PhoneCentral: NSObject, ObservableObject, @preconcurrency CBCentralM
     init(model: PhoneModel? = nil) {
         self.model = model ?? PhoneModel()
         events = UserDefaults.standard.stringArray(forKey: eventsKey) ?? []
+        macAddress = UserDefaults.standard.string(forKey: Self.macAddressKey) ?? ""
+        macPort = UserDefaults.standard.string(forKey: Self.macPortKey) ?? "52743"
         super.init()
+        let client = PhoneRemoteControlClient(store: store)
+        client.onStateChange = { [weak self] state, appScreenState in
+            guard let self else { return }
+            self.model.didUpdateRemoteSession(ready: state == .ready, appScreenState: appScreenState,
+                                              authenticationFailed: state == .authenticationFailed)
+            if state == .unavailable { self.scheduleRemoteRetry() }
+            else { self.remoteRetryTask?.cancel(); self.remoteRetryTask = nil }
+        }
+        remoteClient = client
         central = CBCentralManager(delegate: self, queue: .main,
                                    options: [CBCentralManagerOptionRestoreIdentifierKey: restorationID])
         let defaults = UserDefaults.standard
@@ -98,6 +124,7 @@ final class PhoneCentral: NSObject, ObservableObject, @preconcurrency CBCentralM
         peripheral = nil
         enrollmentLink = false
         pairingState = .scanning
+        reconcileRemoteConnection()
         central.stopScan()
         model.didDisconnect(cause: .pairingStarted, at: .now)
         connectionState = "Scan the one-use QR code shown by the Mac."
@@ -116,6 +143,7 @@ final class PhoneCentral: NSObject, ObservableObject, @preconcurrency CBCentralM
             do { pairingState = try store.pairedIdentity() == nil ? .unpaired : .paired }
             catch { identityStoreReady = false; pairingState = .storageUnavailable }
         } else { pairingState = .storageUnavailable }
+        reconcileRemoteConnection()
         guard wasPairingFlow else { return }
         closeSession()
         model.didDisconnect(cause: .pairingStarted, at: .now)
@@ -163,10 +191,57 @@ final class PhoneCentral: NSObject, ObservableObject, @preconcurrency CBCentralM
     func activateAppScreen() { sendAppScreenCommand(.activate) }
     func dismissAppScreen() { sendAppScreenCommand(.dismiss) }
 
+    func saveRemoteEndpoint(address: String, port: String) {
+        macAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        macPort = port.trimmingCharacters(in: .whitespacesAndNewlines)
+        UserDefaults.standard.set(macAddress, forKey: Self.macAddressKey)
+        UserDefaults.standard.set(macPort, forKey: Self.macPortKey)
+        remoteClient?.disconnect()
+        reconcileRemoteConnection()
+    }
+
+    func setStatusScreenVisible(_ visible: Bool) {
+        statusScreenVisible = visible
+        reconcileRemoteConnection()
+    }
+
+    func setAppForegrounded(_ foregrounded: Bool) {
+        appForegrounded = foregrounded
+        reconcileRemoteConnection()
+    }
+
     private func sendAppScreenCommand(_ command: AppScreenCommand) {
-        guard canSendAppScreenCommand, let link = activeLink, let session else { return }
-        do { process(try session.send(.appScreenCommand(command), on: link)) }
-        catch { failSecureLink(link, error: error as? PeerSessionError ?? .authenticationFailed) }
+        guard canSendAppScreenCommand else { return }
+        guard !model.sessionReady else {
+            guard let link = activeLink, let session else { return }
+            do { process(try session.send(.appScreenCommand(command), on: link)) }
+            catch { failSecureLink(link, error: error as? PeerSessionError ?? .authenticationFailed) }
+            return
+        }
+        remoteClient?.send(command)
+    }
+
+    private func scheduleRemoteRetry() {
+        remoteRetryTask?.cancel()
+        remoteRetryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, let self else { return }
+            self.reconcileRemoteConnection()
+        }
+    }
+
+    private func reconcileRemoteConnection() {
+        guard statusScreenVisible, appForegrounded, pairingState == .paired, !model.sessionReady,
+              let portValue = UInt16(macPort), portValue > 0,
+              !macAddress.isEmpty else {
+            remoteClient?.disconnect()
+            remoteRetryTask?.cancel()
+            remoteRetryTask = nil
+            return
+        }
+        if remoteClient?.state == .disconnected || remoteClient?.state == .unavailable {
+            remoteClient?.connect(address: macAddress, port: portValue)
+        }
     }
 
     func scanAgain() {
@@ -198,6 +273,7 @@ final class PhoneCentral: NSObject, ObservableObject, @preconcurrency CBCentralM
         cancelPhaseDeadline()
         closeSession()
         model.didDisconnect(cause: .reconnectAttempt, at: .now)
+        reconcileRemoteConnection()
         if enrollmentLink { clearEnrollmentAfterFailure(expired: false) }
         if let peripheral { central.cancelPeripheralConnection(peripheral) }
         peripheral = nil
@@ -235,6 +311,7 @@ final class PhoneCentral: NSObject, ObservableObject, @preconcurrency CBCentralM
             peripheral = nil
             model.didDisconnect(cause: .bluetoothUnavailable, at: .now)
             model.setBluetoothAvailable(false)
+            reconcileRemoteConnection()
             if enrollmentLink { clearEnrollmentAfterFailure(expired: false) }
             connectionState = "Bluetooth unavailable. Turn Bluetooth on, then scan again."
         }
@@ -446,6 +523,7 @@ final class PhoneCentral: NSObject, ObservableObject, @preconcurrency CBCentralM
                 cancelRecovery(resetAttempts: true)
                 canRetryConnection = false
                 model.didAuthenticate(peerID: peerID)
+                reconcileRemoteConnection()
                 if scannedOffer != nil {
                     scannedOffer?.invalidate()
                     scannedOffer = nil
@@ -541,6 +619,7 @@ final class PhoneCentral: NSObject, ObservableObject, @preconcurrency CBCentralM
         }
         connectionState = message
         model.didDisconnect(cause: .transportLost, at: .now)
+        reconcileRemoteConnection()
         record(error == .pairingExpired ? "pairing_expired" : "secure_session_closed")
         if let peripheral { central.cancelPeripheralConnection(peripheral) }
     }
