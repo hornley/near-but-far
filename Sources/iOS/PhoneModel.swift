@@ -12,15 +12,24 @@ enum PhonePresenceState: Equatable {
 
 struct PhonePresencePresentation {
     let state: PhonePresenceState
+    var remoteRouteActive = false
+
+    var isRemote: Bool { (state == .waiting || state == .unavailable) && remoteRouteActive }
+
+    func unavailableContext(bluetoothState: String, connectionState: String) -> String? {
+        guard !isRemote else { return nil }
+        let context = bluetoothState == "Bluetooth on" ? connectionState : bluetoothState
+        return context.isEmpty ? nil : context
+    }
 
     var headline: String {
         switch state {
-        case .waiting: "Waiting for Mac"
+        case .waiting: isRemote ? "Remote" : "Waiting for Mac"
         case .nearby: "Nearby"
         case .weakSignalCountdown(let seconds): "Locks in \(seconds)s"
         case .connectionLostCountdown: "Signal lost"
         case .away: "Away"
-        case .unavailable: "Unavailable"
+        case .unavailable: isRemote ? "Remote" : "Unavailable"
         }
     }
 
@@ -95,6 +104,9 @@ final class PhoneModel: ObservableObject {
     @Published private(set) var macStatus: PhoneMacStatus = .unavailable
     @Published private(set) var hasReceivedMacStatus = false
     var authenticatedMacStatus: PhoneMacStatus? { hasReceivedMacStatus ? macStatus : nil }
+    var presencePresentation: PhonePresencePresentation {
+        PhonePresencePresentation(state: presenceState, remoteRouteActive: !sessionReady && remoteSessionReady && !remoteAuthenticationFailed)
+    }
     @Published private(set) var appScreenState: AppScreenState = .inactive
     @Published private(set) var hasReceivedAppScreenStateForSession = false
     @Published private(set) var remoteSessionReady = false

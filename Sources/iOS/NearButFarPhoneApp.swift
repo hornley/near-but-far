@@ -384,7 +384,7 @@ private struct PhoneContentView: View {
     }
 
     private var presencePresentation: PhonePresencePresentation {
-        PhonePresencePresentation(state: model.presenceState)
+        model.presencePresentation
     }
 
     private var statusTitle: String { presencePresentation.headline }
@@ -394,7 +394,7 @@ private struct PhoneContentView: View {
     private var statusContext: String? {
         switch model.presenceState {
         case .waiting:
-            return central.connectionState.isEmpty ? nil : central.connectionState
+            return presencePresentation.isRemote || central.connectionState.isEmpty ? nil : central.connectionState
         case .nearby:
             return nil
         case .weakSignalCountdown(_):
@@ -404,8 +404,7 @@ private struct PhoneContentView: View {
         case .away:
             return "Phone appears away · local estimate"
         case .unavailable:
-            let context = central.bluetoothState == "Bluetooth on" ? central.connectionState : central.bluetoothState
-            return context.isEmpty ? nil : context
+            return presencePresentation.unavailableContext(bluetoothState: central.bluetoothState, connectionState: central.connectionState)
         }
     }
 
