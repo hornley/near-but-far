@@ -79,6 +79,14 @@ enum PhoneAppScreenCommandReadiness {
     }
 }
 
+enum PhoneLowPowerDisplay: Equatable {
+    case on, off, mixed, setupRequired, unavailable, failed, unconfirmed
+}
+
+enum PhoneLowPowerRoute: Equatable {
+    case bluetooth, remote
+}
+
 @MainActor
 final class PhoneModel: ObservableObject {
     @Published private(set) var lastRSSI: Int?
@@ -118,6 +126,97 @@ final class PhoneModel: ObservableObject {
     var canLockNow: Bool { canSendAppScreenCommand }
     var canUnlock: Bool { canSendAppScreenCommand }
 
+    @Published private(set) var lowPowerSnapshot: LowPowerSnapshot?
+    @Published private(set) var lowPowerPending = false
+    @Published private(set) var lowPowerUnconfirmed = false
+    private var lowPowerRoute: PhoneLowPowerRoute?
+    private var pendingLowPowerID: UInt32?
+    private var pendingLowPowerTarget: LowPowerTarget?
+    @Published private(set) var lowPowerMismatch = false
+    private var lowPowerTimeout: Task<Void, Never>?
+
+    var lowPowerDisplay: PhoneLowPowerDisplay {
+        if lowPowerUnconfirmed { return .unconfirmed }
+        if lowPowerMismatch { return .failed }
+        guard let snapshot = lowPowerSnapshot else { return .unavailable }
+        if snapshot.outcome == .failed { return .failed }
+        switch snapshot.availability {
+        case .setupRequired: return .setupRequired
+        case .disabled, .unavailable, .unsupported: return .unavailable
+        case .available: break
+        }
+        switch (snapshot.battery, snapshot.adapter) {
+        case (.on, .on): return .on
+        case (.off, .off): return .off
+        case (.on, .off), (.off, .on): return .mixed
+        default: return .unavailable
+        }
+    }
+
+    var canSetLowPower: Bool {
+        guard !lowPowerPending, !lowPowerUnconfirmed, let snapshot = lowPowerSnapshot,
+              snapshot.availability == .available,
+              snapshot.battery != .unknown, snapshot.adapter != .unknown else { return false }
+        return lowPowerRoute == (sessionReady ? .bluetooth : (remoteSessionReady ? .remote : nil))
+    }
+
+    func beginLowPowerRequest(id: UInt32, target: LowPowerTarget, route: PhoneLowPowerRoute) -> Bool {
+        guard canSetLowPower, lowPowerRoute == route else { return false }
+        pendingLowPowerID = id
+        pendingLowPowerTarget = target
+        lowPowerMismatch = false
+        lowPowerPending = true
+        lowPowerTimeout?.cancel()
+        lowPowerTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard !Task.isCancelled else { return }
+            self?.expireLowPowerRequest(id: id)
+        }
+        return true
+    }
+
+    func expireLowPowerRequest(id: UInt32) {
+        guard pendingLowPowerID == id else { return }
+        pendingLowPowerID = nil
+        pendingLowPowerTarget = nil
+        lowPowerPending = false
+        lowPowerSnapshot = nil
+        lowPowerUnconfirmed = true
+        lowPowerTimeout?.cancel()
+        lowPowerTimeout = nil
+    }
+
+    func receiveLowPowerSnapshot(_ snapshot: LowPowerSnapshot, route: PhoneLowPowerRoute) {
+        guard snapshot.isValid, route == (sessionReady ? .bluetooth : (remoteSessionReady ? .remote : nil)) else { return }
+        lowPowerRoute = route
+        lowPowerSnapshot = snapshot
+        lowPowerUnconfirmed = false
+        if pendingLowPowerID == nil { lowPowerMismatch = false }
+        if let id = pendingLowPowerID, snapshot.requestID == id, snapshot.outcome != nil {
+            let expected: LowPowerValue = pendingLowPowerTarget == .on ? .on : .off
+            lowPowerMismatch = snapshot.outcome == .confirmed && (snapshot.battery != expected || snapshot.adapter != expected)
+            pendingLowPowerID = nil
+            pendingLowPowerTarget = nil
+            lowPowerPending = false
+            lowPowerTimeout?.cancel()
+            lowPowerTimeout = nil
+        }
+    }
+
+    private func clearLowPower(route: PhoneLowPowerRoute) {
+        guard lowPowerRoute == route else { return }
+        let wasPending = lowPowerPending
+        lowPowerTimeout?.cancel()
+        lowPowerTimeout = nil
+        pendingLowPowerID = nil
+        pendingLowPowerTarget = nil
+        lowPowerPending = false
+        lowPowerSnapshot = nil
+        lowPowerMismatch = false
+        lowPowerRoute = nil
+        lowPowerUnconfirmed = wasPending
+    }
+
     private enum LossReason: Equatable {
         case weakSignal
         case connectionLost
@@ -149,6 +248,7 @@ final class PhoneModel: ObservableObject {
     }
 
     func didDisconnect(cause: PhoneDisconnectCause, at now: ContinuousClock.Instant) {
+        clearLowPower(route: .bluetooth)
         sessionReady = false
         hasReceivedThresholdForSession = false
         authenticatedPeerID = nil
@@ -212,18 +312,23 @@ final class PhoneModel: ObservableObject {
             lastChallengeAt = now
             if !presenceTracker.isArmed { presenceTracker.acknowledge(at: now) }
             refreshPresence(at: now)
-        case .pairingPrepared, .pairingAccepted, .acknowledgement, .appScreenCommand:
+        case let .lowPowerSnapshot(snapshot):
+            receiveLowPowerSnapshot(snapshot, route: .bluetooth)
+        case .pairingPrepared, .pairingAccepted, .acknowledgement, .appScreenCommand, .setLowPowerMode:
             break
         }
     }
 
     func didAuthenticate(peerID: UUID) {
+        clearLowPower(route: .remote)
+        clearLowPower(route: .bluetooth)
         authenticatedPeerID = peerID
         sessionReady = true
         hasReceivedAppScreenStateForSession = false
     }
 
     func didUpdateRemoteSession(ready: Bool, appScreenState: AppScreenState?, authenticationFailed: Bool = false) {
+        if !ready { clearLowPower(route: .remote) }
         remoteSessionReady = ready
         remoteAuthenticationFailed = authenticationFailed
         if let appScreenState, ready {

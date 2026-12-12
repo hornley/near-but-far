@@ -85,10 +85,13 @@ final class PhoneCentral: NSObject, ObservableObject, @preconcurrency CBCentralM
         let client = PhoneRemoteControlClient(store: store)
         client.onStateChange = { [weak self] state, appScreenState in
             guard let self else { return }
-            self.model.didUpdateRemoteSession(ready: state == .ready, appScreenState: appScreenState,
+            self.model.didUpdateRemoteSession(ready: state == .ready || state == .awaitingResponse, appScreenState: appScreenState,
                                               authenticationFailed: state == .authenticationFailed)
             if state == .unavailable { self.scheduleRemoteRetry() }
             else { self.remoteRetryTask?.cancel(); self.remoteRetryTask = nil }
+        }
+        client.onLowPowerSnapshot = { [weak self] snapshot in
+            self?.model.receiveLowPowerSnapshot(snapshot, route: .remote)
         }
         remoteClient = client
         central = CBCentralManager(delegate: self, queue: .main,
@@ -208,6 +211,30 @@ final class PhoneCentral: NSObject, ObservableObject, @preconcurrency CBCentralM
     func setAppForegrounded(_ foregrounded: Bool) {
         appForegrounded = foregrounded
         reconcileRemoteConnection()
+    }
+
+    var canSetLowPower: Bool {
+        guard model.canSetLowPower else { return false }
+        if model.sessionReady {
+            return bluetoothIsAvailable && activeLink != nil && session != nil && peripheral != nil && acknowledgementCharacteristic != nil
+        }
+        return remoteClient?.hasActiveRoute == true
+    }
+
+    func setLowPower(_ target: LowPowerTarget) {
+        PhoneLowPowerTransport.send(target, model: model, routeAvailable: canSetLowPower,
+                                    sendBluetooth: { [weak self] id, target in
+            guard let self, let link = self.activeLink, let session = self.session else { return false }
+            do {
+                self.process(try session.send(.setLowPowerMode(requestID: id, target: target), on: link))
+                return self.activeLink == link
+            } catch {
+                self.failSecureLink(link, error: error as? PeerSessionError ?? .authenticationFailed)
+                return false
+            }
+        }, sendRemote: { [weak self] id, target in
+            self?.remoteClient?.sendLowPower(id: id, target: target) == true
+        })
     }
 
     private func sendAppScreenCommand(_ command: AppScreenCommand) {

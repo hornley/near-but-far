@@ -2,6 +2,38 @@ import Foundation
 import Network
 
 @MainActor
+protocol PhoneRemoteConnection: AnyObject, Sendable {
+    var onState: (@Sendable (NWConnection.State) -> Void)? { get set }
+    func start()
+    func cancel()
+    func receive(_ completion: @escaping @Sendable (Data?, Bool, Error?) -> Void)
+    func send(_ data: Data, completion: @escaping @Sendable (Error?) -> Void)
+}
+
+@MainActor
+private final class PhoneNetworkConnection: PhoneRemoteConnection {
+    private let connection: NWConnection
+    var onState: (@Sendable (NWConnection.State) -> Void)? {
+        didSet { connection.stateUpdateHandler = onState }
+    }
+
+    init(address: String, port: UInt16) {
+        connection = NWConnection(host: NWEndpoint.Host(address), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+    }
+
+    func start() { connection.start(queue: .main) }
+    func cancel() { connection.cancel() }
+    func receive(_ completion: @escaping @Sendable (Data?, Bool, Error?) -> Void) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
+            completion(data, complete, error)
+        }
+    }
+    func send(_ data: Data, completion: @escaping @Sendable (Error?) -> Void) {
+        connection.send(content: data, completion: .contentProcessed(completion))
+    }
+}
+
+@MainActor
 final class PhoneRemoteControlClient {
     enum State: Equatable {
         case disconnected
@@ -13,10 +45,12 @@ final class PhoneRemoteControlClient {
         case authenticationFailed
     }
 
+    var onLowPowerSnapshot: ((LowPowerSnapshot) -> Void)?
     var onStateChange: ((State, AppScreenState?) -> Void)?
 
     private let store: PeerIdentityStore
-    private var connection: NWConnection?
+    private var connection: PhoneRemoteConnection?
+    private let makeConnection: (String, UInt16) -> PhoneRemoteConnection
     private var session: PeerSession?
     private var link: LinkID?
     private var framer = TCPRecordFramer()
@@ -26,8 +60,9 @@ final class PhoneRemoteControlClient {
     private(set) var appScreenState: AppScreenState?
     var hasActiveRoute: Bool { state == .ready || state == .awaitingResponse }
 
-    init(store: PeerIdentityStore) {
+    init(store: PeerIdentityStore, makeConnection: ((String, UInt16) -> PhoneRemoteConnection)? = nil) {
         self.store = store
+        self.makeConnection = makeConnection ?? { PhoneNetworkConnection(address: $0, port: $1) }
     }
 
     func connect(address: String, port: UInt16) {
@@ -47,14 +82,13 @@ final class PhoneRemoteControlClient {
         secure.onEvent = { [weak self] event in
             Task { @MainActor [weak self] in self?.handle(event, on: link) }
         }
-        let endpoint = NWEndpoint.Host(address)
-        let connection = NWConnection(host: endpoint, port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+        let connection = makeConnection(address, port)
         self.connection = connection
         scheduleDeadline(.connection, link: link, generation: generation)
-        connection.stateUpdateHandler = { [weak self] next in
+        connection.onState = { [weak self] next in
             Task { @MainActor [weak self] in self?.handle(next, connection: connection, link: link) }
         }
-        connection.start(queue: .main)
+        connection.start()
     }
 
     func disconnect() {
@@ -65,7 +99,7 @@ final class PhoneRemoteControlClient {
         session?.onEvent = nil
         session = nil
         link = nil
-        connection?.stateUpdateHandler = nil
+        connection?.onState = nil
         connection?.cancel()
         connection = nil
         framer = TCPRecordFramer()
@@ -85,7 +119,18 @@ final class PhoneRemoteControlClient {
         catch { fail(link: link) }
     }
 
-    private func handle(_ next: NWConnection.State, connection: NWConnection, link: LinkID) {
+    func sendLowPower(id: UInt32, target: LowPowerTarget) -> Bool {
+        guard hasActiveRoute, let link, let session else { return false }
+        do {
+            process(try session.send(.setLowPowerMode(requestID: id, target: target), on: link), link: link)
+            return self.link == link
+        } catch {
+            fail(link: link)
+            return false
+        }
+    }
+
+    private func handle(_ next: NWConnection.State, connection: PhoneRemoteConnection, link: LinkID) {
         guard self.connection === connection, self.link == link else { return }
         switch next {
         case .ready:
@@ -103,8 +148,8 @@ final class PhoneRemoteControlClient {
         }
     }
 
-    private func receive(on connection: NWConnection, link: LinkID) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, complete, error in
+    private func receive(on connection: PhoneRemoteConnection, link: LinkID) {
+        connection.receive { [weak self] data, complete, error in
             Task { @MainActor [weak self] in
                 guard let self, self.connection === connection, self.link == link else { return }
                 if let error { self.fail(link: link, error: error as? PeerSessionError); return }
@@ -130,10 +175,10 @@ final class PhoneRemoteControlClient {
                 fail(link: link)
                 return
             }
-            connection.send(content: framed, completion: .contentProcessed { [weak self] error in
+            connection.send(framed) { [weak self] error in
                 guard error != nil else { return }
                 Task { @MainActor [weak self] in self?.fail(link: link) }
-            })
+            }
         }
     }
 
@@ -150,9 +195,11 @@ final class PhoneRemoteControlClient {
                 deadlineTask = nil
                 generation &+= 1
                 update(.ready, state: value)
+            case let .lowPowerSnapshot(snapshot):
+                onLowPowerSnapshot?(snapshot)
             case .status, .threshold, .countdownDuration, .macBatteryLevel, .challenge:
                 break
-            default:
+            case .pairingPrepared, .pairingAccepted, .pairingComplete, .acknowledgement, .appScreenCommand, .setLowPowerMode:
                 fail(link: link)
             }
         case let .closed(error):
@@ -167,7 +214,7 @@ final class PhoneRemoteControlClient {
         deadlineTask?.cancel()
         deadlineTask = nil
         generation &+= 1
-        if let connection { connection.stateUpdateHandler = nil; connection.cancel() }
+        if let connection { connection.onState = nil; connection.cancel() }
         connection = nil
         session?.onEvent = nil
         session?.close(link)

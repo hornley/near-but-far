@@ -199,6 +199,52 @@ private struct PhoneContentView: View {
             statusRow("Mac monitoring", value: macMonitoringTitle)
             Divider().overlay(.white.opacity(0.16))
             statusRow("App screen", value: appScreenTitle)
+            Divider().overlay(.white.opacity(0.16))
+            lowPowerControl
+        }
+    }
+
+    private var lowPowerControl: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Mac Low Power Mode")
+                Spacer()
+                Text(lowPowerTitle).fontWeight(.semibold)
+            }
+            .font(.caption)
+            if let snapshot = model.lowPowerSnapshot, snapshot.outcome == .failed {
+                Text("Battery: \(powerValue(snapshot.battery)) · Adapter: \(powerValue(snapshot.adapter))")
+                    .font(.caption)
+            }
+            HStack {
+                Button("Turn on") { central.setLowPower(.on) }
+                Button("Turn off") { central.setLowPower(.off) }
+            }
+            .font(.caption.weight(.semibold))
+            .disabled(!central.canSetLowPower)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 8)
+    }
+
+    private var lowPowerTitle: String {
+        if model.lowPowerPending { return "Waiting for Mac" }
+        switch model.lowPowerDisplay {
+        case .on: return "On"
+        case .off: return "Off"
+        case .mixed: return "Mixed"
+        case .setupRequired: return "Setup required on Mac"
+        case .unavailable: return "Unavailable"
+        case .failed: return "Change failed"
+        case .unconfirmed: return "Change unconfirmed"
+        }
+    }
+
+    private func powerValue(_ value: LowPowerValue) -> String {
+        switch value {
+        case .on: return "On"
+        case .off: return "Off"
+        case .unknown: return "Unknown"
         }
     }
 

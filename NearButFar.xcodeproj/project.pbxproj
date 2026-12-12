@@ -7,6 +7,33 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B30000000000000000000001 = {isa = PBXBuildFile; fileRef = F30000000000000000000001; };
+		B30000000000000000000002 = {isa = PBXBuildFile; fileRef = F30000000000000000000001; };
+		B30000000000000000000003 = {isa = PBXBuildFile; fileRef = F30000000000000000000002; };
+		B30000000000000000000004 = {isa = PBXBuildFile; fileRef = F30000000000000000000002; };
+		B30000000000000000000005 = {isa = PBXBuildFile; fileRef = F30000000000000000000003; };
+		B30000000000000000000006 = {isa = PBXBuildFile; fileRef = F30000000000000000000004; };
+		B30000000000000000000007 = {isa = PBXBuildFile; fileRef = F30000000000000000000005; };
+		B30000000000000000000008 = {isa = PBXBuildFile; fileRef = F30000000000000000000006; };
+		B30000000000000000000009 = {isa = PBXBuildFile; fileRef = F00000000000000000000060; };
+        B20000000000000000000001 = {isa = PBXBuildFile; fileRef = F20000000000000000000001; };
+        B20000000000000000000002 = {isa = PBXBuildFile; fileRef = F20000000000000000000002; };
+        B20000000000000000000003 = {isa = PBXBuildFile; fileRef = F20000000000000000000003; };
+        B20000000000000000000004 = {isa = PBXBuildFile; fileRef = F20000000000000000000004; };
+        B20000000000000000000005 = {isa = PBXBuildFile; fileRef = F10000000000000000000001; };
+        B20000000000000000000006 = {isa = PBXBuildFile; fileRef = F20000000000000000000001; };
+        B20000000000000000000007 = {isa = PBXBuildFile; fileRef = F20000000000000000000005; };
+        B2000000000000000000000C = {isa = PBXBuildFile; fileRef = F20000000000000000000005; };
+        B20000000000000000000008 = {isa = PBXBuildFile; fileRef = E20000000000000000000001; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+        B20000000000000000000009 = {isa = PBXBuildFile; fileRef = F20000000000000000000006; };
+        B20000000000000000000010 = {isa = PBXBuildFile; fileRef = F20000000000000000000002; };
+        B20000000000000000000011 = {isa = PBXBuildFile; fileRef = F20000000000000000000001; };
+        B20000000000000000000012 = {isa = PBXBuildFile; fileRef = F20000000000000000000003; };
+        B20000000000000000000014 = {isa = PBXBuildFile; fileRef = F10000000000000000000001; };
+        B20000000000000000000013 = {isa = PBXBuildFile; fileRef = F20000000000000000000004; };
+
+		B10000000000000000000001 = {isa = PBXBuildFile; fileRef = F10000000000000000000001; };
+		B10000000000000000000002 = {isa = PBXBuildFile; fileRef = F10000000000000000000002; };
 		B00000000000000000000037 /* AppScreenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000050 /* AppScreenView.swift */; };
 		B00000000000000000000038 /* AppScreenOverlayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000051 /* AppScreenOverlayController.swift */; };
 		B00000000000000000000039 /* PairingMenuState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000052 /* PairingMenuState.swift */; };
@@ -59,6 +86,22 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		F30000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLowPowerController.swift; sourceTree = "<group>"; };
+		F30000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLowPowerTransport.swift; sourceTree = "<group>"; };
+		F30000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LowPowerProtocolTests.swift; sourceTree = "<group>"; };
+		F30000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLowPowerTests.swift; sourceTree = "<group>"; };
+		F30000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTransportLifecycleTests.swift; sourceTree = "<group>"; };
+		F30000000000000000000006 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLowPowerControllerTests.swift; sourceTree = "<group>"; };
+        F20000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LowPowerHelper/LowPowerIPC.swift; sourceTree = "<group>"; };
+        F20000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LowPowerHelper/LowPowerSystem.swift; sourceTree = "<group>"; };
+        F20000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LowPowerHelper/LowPowerDaemon.swift; sourceTree = "<group>"; };
+        F20000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LowPowerHelper/main.swift; sourceTree = "<group>"; };
+        F20000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LowPowerHelper/LowPowerClient.swift; sourceTree = "<group>"; };
+        F20000000000000000000006 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = LowPowerHelper/com.nearbutfar.mac.lowpower.plist; sourceTree = "<group>"; };
+        E20000000000000000000001 = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; path = com.nearbutfar.mac.lowpower; sourceTree = BUILT_PRODUCTS_DIR; };
+
+		F10000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LowPowerHelper/LowPowerOperation.swift; sourceTree = "<group>"; };
+		F10000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LowPowerOperationTests.swift; sourceTree = "<group>"; };
 		F00000000000000000000049 /* AppScreenPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppScreenPolicy.swift; sourceTree = "<group>"; };
 		E00000000000000000000001 /* Near But Far.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Near But Far.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		E00000000000000000000002 /* NearButFarPhone.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NearButFarPhone.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -164,6 +207,9 @@
 		900000000000000000000004 /* Mac */ = {
 			isa = PBXGroup;
 			children = (
+				F10000000000000000000001,
+				F30000000000000000000001,
+                F20000000000000000000001, F20000000000000000000002, F20000000000000000000003, F20000000000000000000004, F20000000000000000000005, F20000000000000000000006,
 				F00000000000000000000011 /* NearButFarMacApp.swift */,
 				F00000000000000000000057 /* MacMenuBarPanel.swift */,
 				F00000000000000000000058 /* MacMenuBarController.swift */,
@@ -189,6 +235,7 @@
 				F00000000000000000000021 /* NearButFarPhoneApp.swift */,
 				F00000000000000000000022 /* PhoneCentral.swift */,
 				F00000000000000000000060,
+				F30000000000000000000002,
 				F00000000000000000000023 /* Info.plist */,
 				F00000000000000000000024 /* PhoneModel.swift */,
 				F00000000000000000000046 /* PairedIdentityStore.swift */,
@@ -202,6 +249,11 @@
 		900000000000000000000006 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				F10000000000000000000002,
+				F30000000000000000000003,
+				F30000000000000000000004,
+				F30000000000000000000005,
+				F30000000000000000000006,
 				F00000000000000000000031 /* NearButFarTests.swift */,
 			);
 			path = Tests;
@@ -213,6 +265,7 @@
 				E00000000000000000000001 /* Near But Far.app */,
 				E00000000000000000000002 /* NearButFarPhone.app */,
 				E00000000000000000000003 /* NearButFarTests.xctest */,
+                E20000000000000000000001,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -220,6 +273,8 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+        820000000000000000000001 = {isa = PBXNativeTarget; buildConfigurationList = D20000000000000000000001; buildPhases = (720000000000000000000001, ); buildRules = (); dependencies = (); name = LowPowerDaemon; productName = com.nearbutfar.mac.lowpower; productReference = E20000000000000000000001; productType = "com.apple.product-type.tool"; };
+
 		800000000000000000000001 /* NearButFarMac */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = D00000000000000000000004 /* Build configuration list for PBXNativeTarget "NearButFarMac" */;
@@ -227,11 +282,11 @@
 				700000000000000000000001 /* Sources */,
 				C00000000000000000000001 /* Frameworks */,
 				600000000000000000000001 /* Resources */,
+                620000000000000000000001, 620000000000000000000002,
 			);
 			buildRules = (
 			);
-			dependencies = (
-			);
+			dependencies = ( 820000000000000000000002, );
 			name = NearButFarMac;
 			productName = "Near But Far";
 			productReference = E00000000000000000000001 /* Near But Far.app */;
@@ -309,6 +364,7 @@
 				800000000000000000000001 /* NearButFarMac */,
 				800000000000000000000002 /* NearButFarPhone */,
 				800000000000000000000003 /* NearButFarTests */,
+                820000000000000000000001,
 			);
 		};
 /* End PBXProject section */
@@ -339,11 +395,19 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+        620000000000000000000001 = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = Contents/Library/HelperTools; dstSubfolderSpec = 1; files = (B20000000000000000000008, ); runOnlyForDeploymentPostprocessing = 0; };
+        620000000000000000000002 = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = Contents/Library/LaunchDaemons; dstSubfolderSpec = 1; files = (B20000000000000000000009, ); runOnlyForDeploymentPostprocessing = 0; };
+        820000000000000000000003 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = 820000000000000000000001; remoteInfo = LowPowerDaemon; };
+        820000000000000000000002 = {isa = PBXTargetDependency; target = 820000000000000000000001; targetProxy = 820000000000000000000003; };
 /* Begin PBXSourcesBuildPhase section */
+        720000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (B20000000000000000000001, B20000000000000000000002, B20000000000000000000003, B20000000000000000000004, B20000000000000000000005, ); runOnlyForDeploymentPostprocessing = 0; };
+
 		700000000000000000000001 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B30000000000000000000001,
+				B20000000000000000000006, B20000000000000000000007, B20000000000000000000014,
 				B00000000000000000000001 /* NearButFarMacApp.swift in Sources */,
 				B00000000000000000000046 /* MacMenuBarPanel.swift in Sources */,
 				B00000000000000000000047 /* MacMenuBarController.swift in Sources */,
@@ -372,6 +436,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B30000000000000000000003,
 				B00000000000000000000006 /* NearButFarPhoneApp.swift in Sources */,
 				B00000000000000000000007 /* PhoneCentral.swift in Sources */,
 				B00000000000000000000008 /* BLEProtocol.swift in Sources */,
@@ -392,6 +457,16 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B30000000000000000000002,
+				B30000000000000000000004,
+				B30000000000000000000005,
+				B30000000000000000000006,
+				B30000000000000000000007,
+				B30000000000000000000008,
+				B30000000000000000000009,
+				B10000000000000000000001, B20000000000000000000010, B20000000000000000000011, B20000000000000000000012,
+				B10000000000000000000002,
+                B2000000000000000000000C,
 				B00000000000000000000009 /* BLEProtocol.swift in Sources */,
 				B00000000000000000000010 /* PresenceTracker.swift in Sources */,
 				B00000000000000000000032 /* ChallengeSchedule.swift in Sources */,
@@ -408,6 +483,9 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
+        520000000000000000000001 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; PRODUCT_NAME = com.nearbutfar.mac.lowpower; PRODUCT_BUNDLE_IDENTIFIER = com.nearbutfar.mac.lowpower; SDKROOT = macosx; SWIFT_VERSION = 5.0; MACOSX_DEPLOYMENT_TARGET = 14.0; }; name = Debug; };
+        520000000000000000000002 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; PRODUCT_NAME = com.nearbutfar.mac.lowpower; PRODUCT_BUNDLE_IDENTIFIER = com.nearbutfar.mac.lowpower; SDKROOT = macosx; SWIFT_VERSION = 5.0; MACOSX_DEPLOYMENT_TARGET = 14.0; }; name = Release; };
+
 		500000000000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -433,7 +511,9 @@
 		500000000000000000000003 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 				CODE_SIGN_STYLE = Automatic;
+				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Sources/Mac/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
@@ -447,7 +527,9 @@
 		500000000000000000000004 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 				CODE_SIGN_STYLE = Automatic;
+				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Sources/Mac/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
@@ -523,6 +605,8 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+        D20000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (520000000000000000000001, 520000000000000000000002, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+
 		D00000000000000000000001 /* Build configuration list for PBXProject "NearButFar" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

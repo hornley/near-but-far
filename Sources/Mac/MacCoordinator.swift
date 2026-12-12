@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import AppKit
 import LocalAuthentication
+import ServiceManagement
 
 enum PairingCapability: Equatable {
     case unavailable(String)
@@ -38,6 +39,11 @@ final class MacCoordinator: ObservableObject {
     @Published private(set) var remoteControlStatus = "Remote Control is off."
     @Published private(set) var remoteControlEndpoint: String?
     @Published private(set) var macBatteryPercentage: UInt8?
+    @Published private(set) var lowPowerStatus = "Remote Low Power Mode is off."
+    @Published private(set) var lowPowerEnabled = false
+    @Published private(set) var lowPowerBusy = false
+    @Published private(set) var lowPowerRemovable = false
+    private let lowPowerController = MacLowPowerController()
     @Published var monitoringEnabled: Bool {
         didSet {
             UserDefaults.standard.set(monitoringEnabled, forKey: Self.monitoringPreferenceKey)
@@ -158,6 +164,19 @@ final class MacCoordinator: ObservableObject {
             self.pairingStatus = "Secure identity storage is unavailable."
             self.pairingCapability = .unavailable(self.pairingStatus)
         }
+        lowPowerController.onStateChange = { [weak self] status, enabled, busy, removable in
+            self?.lowPowerStatus = status
+            self?.lowPowerEnabled = enabled
+            self?.lowPowerBusy = busy
+            self?.lowPowerRemovable = removable
+        }
+        lowPowerController.onBroadcast = { [weak self] snapshot in self?.broadcastLowPower(snapshot) }
+        lowPowerController.onSend = { [weak self] snapshot, link in self?.sendLowPower(snapshot, on: link) }
+        lowPowerController.hasActiveSessions = { [weak self] in
+            guard let self else { return false }
+            return self.securePeerID != nil || self.remoteSessions.values.contains { $0.authenticated }
+        }
+        lowPowerController.restoreLowPower()
         self.peripheral.onEvent = { [weak self] event in self?.handle(event) }
         remoteListener.onEvent = { [weak self] event in self?.handleRemote(event) }
         remoteListener.onStateChange = { [weak self] in
@@ -185,6 +204,29 @@ final class MacCoordinator: ObservableObject {
         }
         displayTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.refreshDisplay() }
+        }
+    }
+
+    func setupLowPower() { lowPowerController.setupLowPower() }
+    func disableLowPower() { lowPowerController.disableLowPower() }
+    private func refreshLowPower() { lowPowerController.refreshLowPower() }
+    private func updateLowPowerObservation() { lowPowerController.updateLowPowerObservation() }
+    private func setLowPower(_ target: LowPowerTarget, requestID: UInt32, on link: LinkID) {
+        lowPowerController.setLowPower(target, requestID: requestID, on: link)
+    }
+
+    private func broadcastLowPower(_ snapshot: LowPowerSnapshot) {
+        if let link = pairingLink, securePeerID != nil { sendLowPower(snapshot, on: link) }
+        for link in Array(remoteSessions.keys) where remoteSessions[link]?.authenticated == true { sendLowPower(snapshot, on: link) }
+    }
+
+    private func sendLowPower(_ snapshot: LowPowerSnapshot, on link: LinkID) {
+        if pairingLink == link, securePeerID != nil, let session = pairingSession {
+            do { process(try session.send(.lowPowerSnapshot(snapshot), on: link), on: link) }
+            catch { closePairingSession() }
+        } else if let remote = remoteSessions[link], remote.authenticated {
+            do { sendRemote(try remote.session.send(.lowPowerSnapshot(snapshot), on: link), on: link) }
+            catch { closeRemoteSession(link) }
         }
     }
 
@@ -328,6 +370,7 @@ final class MacCoordinator: ObservableObject {
     }
 
     private func stopRemoteControlForShutdown() {
+        lowPowerController.shutdown()
         remoteListener.stopForApplicationShutdown()
         closeRemoteSessions()
         remoteControlStatus = remoteListener.status
@@ -390,8 +433,10 @@ final class MacCoordinator: ObservableObject {
                 remoteSessions[link] = remote
                 sendThreshold(onRemote: link)
                 sendAppScreenState(onRemote: link)
+                refreshLowPower()
+                updateLowPowerObservation()
             case let .received(verified):
-                guard remote.authenticated, verified.message == .appScreenCommand(.activate) || verified.message == .appScreenCommand(.dismiss) else {
+                guard remote.authenticated else {
                     closeRemoteSession(link)
                     return
                 }
@@ -403,6 +448,8 @@ final class MacCoordinator: ObservableObject {
                     case .dismiss: dismissAppScreen()
                     }
                     if priorState == appScreenPolicy.state { sendAppScreenState(onRemote: link) }
+                case let .setLowPowerMode(requestID, target):
+                    setLowPower(target, requestID: requestID, on: link)
                 default:
                     closeRemoteSession(link)
                     return
@@ -426,6 +473,7 @@ final class MacCoordinator: ObservableObject {
         remote.authenticationDeadline?.cancel()
         remote.session.close(link)
         remoteListener.close(link)
+        updateLowPowerObservation()
     }
 
     private func closeRemoteSessions() {
@@ -495,6 +543,8 @@ final class MacCoordinator: ObservableObject {
                 sendCountdownDuration(on: link)
                 sendMacBatteryLevel(macBatteryPercentage, on: link)
                 sendAppScreenState(on: link)
+                refreshLowPower()
+                updateLowPowerObservation()
                 if monitoringEnabled { beginMonitoringEpoch() }
                 else { pauseMonitoring() }
                 pairingExpiryTask?.cancel()
@@ -536,6 +586,8 @@ final class MacCoordinator: ObservableObject {
                 dismissAppScreen()
             }
             if priorState == appScreenPolicy.state { sendAppScreenState(on: link) }
+        case let .setLowPowerMode(requestID, target):
+            setLowPower(target, requestID: requestID, on: link)
         case let .acknowledgement(sequence, rssi):
             if receive(BLEProtocol.Acknowledgement(sequence: sequence, rssi: rssi)) {
                 isSubscribed = true
